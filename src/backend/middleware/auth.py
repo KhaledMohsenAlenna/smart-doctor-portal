@@ -1,0 +1,104 @@
+import secrets
+from functools import wraps
+
+from flask import g, request, session
+
+from ..models.actor import Actor
+from ..models.enums import Role
+from ..models.exceptions import ForbiddenException, UnauthenticatedException
+
+SESSION_ACTOR_ID = "actor_id"
+SESSION_ROLE = "role"
+SESSION_CLINIC_ID = "clinic_id"
+SESSION_CSRF = "csrf_token"
+CSRF_FORM_FIELD = "csrf_token"
+CSRF_HEADER = "X-Requested-With"
+CSRF_HEADER_VALUE = "fetch"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def store_actor_in_session(user_id, role, clinic_id, display_name=None):
+    session.clear()
+    session.permanent = True
+    session["display_name"] = display_name
+    session[SESSION_ACTOR_ID] = int(user_id)
+    session[SESSION_ROLE] = role.value if isinstance(role, Role) else str(role)
+    session[SESSION_CLINIC_ID] = int(clinic_id) if clinic_id is not None else None
+
+
+def clear_actor_from_session():
+    session.clear()
+
+
+def update_session_clinic(clinic_id):
+    session[SESSION_CLINIC_ID] = int(clinic_id)
+    g.pop("actor", None)
+
+
+def current_actor():
+    cached = getattr(g, "actor", None)
+    if cached is not None:
+        return cached
+    actor_id = session.get(SESSION_ACTOR_ID)
+    role = session.get(SESSION_ROLE)
+    if actor_id is None or role is None:
+        return None
+    try:
+        actor = Actor.of(actor_id, role, session.get(SESSION_CLINIC_ID))
+    except (TypeError, ValueError):
+        session.clear()
+        return None
+    g.actor = actor
+    return actor
+
+
+def require_actor():
+    actor = current_actor()
+    if actor is None:
+        raise UnauthenticatedException()
+    return actor
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        require_actor()
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def role_required(*roles):
+    allowed = {role if isinstance(role, Role) else Role(role) for role in roles}
+
+    def decorator(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            if require_actor().role not in allowed:
+                raise ForbiddenException("Your role is not allowed to use this endpoint.")
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def csrf_token():
+    token = session.get(SESSION_CSRF)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[SESSION_CSRF] = token
+    return token
+
+
+def verify_csrf():
+    if request.method in SAFE_METHODS:
+        return
+    if request.path.startswith("/api/"):
+        if request.headers.get(CSRF_HEADER, "").lower() != CSRF_HEADER_VALUE:
+            raise ForbiddenException("Missing anti-CSRF request header.")
+        return
+    submitted = request.form.get(CSRF_FORM_FIELD, "")
+    expected = session.get(SESSION_CSRF, "")
+    if not expected or not secrets.compare_digest(submitted, expected):
+        raise ForbiddenException("The form expired. Reload the page and try again.")

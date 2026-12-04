@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ClinicCare{% endblock %} | ClinicCare</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">ClinicCare</a>
+    <nav class="nav" aria-label="Main">
+      {% for endpoint, label in nav_links %}
+      <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+      {% if current_actor %}
+      <span class="user-chip">{{ display_name or current_actor.role.value.replace('_', ' ').title() }} · {{ current_actor.role.value.replace('_', ' ').title() }}</span>
+      {% if has_endpoint('auth.logout') %}
+      <form method="POST" action="{{ url_for('auth.logout') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small">Log out</button>
+      </form>
+      {% endif %}
+      {% elif has_endpoint('auth.login') %}
+      <a href="{{ url_for('auth.login') }}">Log in</a>
+      {% if has_endpoint('auth.register') %}<a href="{{ url_for('auth.register') }}" class="btn btn-small btn-primary">Register</a>{% endif %}
+      {% endif %}
+    </nav>
+  </header>
+  <main class="page {% block page_class %}{% endblock %}">
+    {% with flashes = get_flashed_messages(with_categories=true) %}
+    {% for category, message in flashes %}
+    <div class="banner banner-{{ category }}" role="alert">{{ message }}</div>
+    {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

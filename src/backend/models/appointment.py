@@ -1,0 +1,103 @@
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .base import Base, enum_column_type, utcnow
+from .enums import AppointmentStatus, Channel, DeliveryStatus, NotificationType
+from .exceptions import InvalidStateException
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+
+    LEGAL_TRANSITIONS = {
+        AppointmentStatus.BOOKED: {
+            AppointmentStatus.CANCELLED,
+            AppointmentStatus.COMPLETED,
+            AppointmentStatus.NO_SHOW,
+        },
+        AppointmentStatus.CANCELLED: set(),
+        AppointmentStatus.COMPLETED: set(),
+        AppointmentStatus.NO_SHOW: set(),
+    }
+
+    appointment_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.patient_id"), nullable=False)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("availability_slots.slot_id"), nullable=False)
+    status: Mapped[AppointmentStatus] = mapped_column(
+        enum_column_type(AppointmentStatus), nullable=False, default=AppointmentStatus.BOOKED
+    )
+    rescheduled_from_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("appointments.appointment_id"), nullable=True
+    )
+    reschedule_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    cancel_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
+
+    slot = relationship("AvailabilitySlot", lazy="joined")
+    patient = relationship("Patient", lazy="joined")
+
+    def can_transition_to(self, next_status):
+        return next_status in self.LEGAL_TRANSITIONS.get(self.status, set())
+
+    def _transition(self, next_status):
+        if not self.can_transition_to(next_status):
+            raise InvalidStateException(
+                f"Illegal appointment status change from {self.status.value} to {next_status.value}."
+            )
+        self.status = next_status
+
+    def cancel(self, by, reason, now=None):
+        self._transition(AppointmentStatus.CANCELLED)
+        self.cancelled_at = now or utcnow()
+        self.cancel_reason = (reason or f"CANCELLED_BY_{by}")[:255]
+
+    def complete(self):
+        self._transition(AppointmentStatus.COMPLETED)
+
+    def mark_no_show(self):
+        self._transition(AppointmentStatus.NO_SHOW)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    MAX_ATTEMPTS = 5
+
+    notification_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    appointment_id: Mapped[int] = mapped_column(ForeignKey("appointments.appointment_id"), nullable=False)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    type: Mapped[NotificationType] = mapped_column(enum_column_type(NotificationType), nullable=False)
+    channel: Mapped[Channel] = mapped_column(enum_column_type(Channel, length=10), nullable=False)
+    status: Mapped[DeliveryStatus] = mapped_column(
+        enum_column_type(DeliveryStatus), nullable=False, default=DeliveryStatus.PENDING
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    def _ensure_pending(self):
+        if self.status != DeliveryStatus.PENDING:
+            raise InvalidStateException("Only a pending notification can change delivery state.")
+
+    def mark_sent(self):
+        self._ensure_pending()
+        self.status = DeliveryStatus.SENT
+        self.attempts = (self.attempts or 0) + 1
+        self.next_attempt_at = None
+
+    def schedule_retry(self, at):
+        self._ensure_pending()
+        self.attempts = (self.attempts or 0) + 1
+        if self.attempts >= self.MAX_ATTEMPTS:
+            self.mark_failed()
+            return
+        self.next_attempt_at = at
+
+    def mark_failed(self):
+        if self.status == DeliveryStatus.SENT:
+            raise InvalidStateException("A sent notification cannot fail.")
+        self.status = DeliveryStatus.FAILED
+        self.next_attempt_at = None
