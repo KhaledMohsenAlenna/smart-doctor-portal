@@ -8,7 +8,10 @@ from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Blueprint, Flask, flash, g, jsonify, redirect, request, session, url_for
+from urllib.parse import urlparse
+
+from flask import (Blueprint, Flask, flash, g, jsonify, redirect, render_template, request,
+                   session, url_for)
 from werkzeug.exceptions import HTTPException
 
 from .daos.database import Database
@@ -20,16 +23,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_ROOT = PROJECT_ROOT / "src" / "frontend"
 REQUEST_ID_HEADER = "X-Request-ID"
 VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9\-_.]{8,40}$")
+# First endpoint that exists wins, so every branch still runs before all slices are merged.
 ROLE_HOME_ENDPOINTS = {
-    Role.PATIENT: "chat.dashboard",
-    Role.DOCTOR: "doctor.workspace",
-    Role.CLINIC_ADMIN: "knowledge_admin.admin_page",
+    Role.PATIENT: ("chat.dashboard", "booking.doctor_search"),
+    Role.DOCTOR: ("doctor.workspace",),
+    Role.CLINIC_ADMIN: ("knowledge_admin.admin_page", "clinic_admin.setup"),
 }
 NAVIGATION = {
-    Role.PATIENT: (("chat.dashboard", "My dashboard"), ("booking.doctor_search", "Find a doctor")),
+    Role.PATIENT: (("chat.dashboard", "My dashboard"), ("booking.doctor_search", "Find a doctor"),
+                   ("booking.my_appointments", "My appointments")),
     Role.DOCTOR: (("doctor.workspace", "My workspace"),),
-    Role.CLINIC_ADMIN: (("knowledge_admin.admin_page", "Admin console"), ("clinic_admin.setup", "Clinics & specialties")),
+    Role.CLINIC_ADMIN: (("knowledge_admin.admin_page", "Knowledge base"), ("clinic_admin.setup", "Clinics & doctors")),
 }
+ANONYMOUS_NAVIGATION = (("booking.doctor_search", "Find a doctor"),)
 
 logger = logging.getLogger("backend.app")
 
@@ -68,6 +74,8 @@ class Config:
             "DEFAULT_CLINIC_ID": int(_env("DEFAULT_CLINIC_ID", 1)),
             "SHOW_DEMO_CREDENTIALS": _env_bool("SHOW_DEMO_CREDENTIALS", cls.SHOW_DEMO_CREDENTIALS),
             "SEED_DEFAULT_PASSWORD": _env("SEED_DEFAULT_PASSWORD", "ClinicCare2026"),
+            # Length of one bookable slot; the data dictionary has no column for it.
+            "SLOT_MINUTES": int(_env("SLOT_MINUTES", 30)),
             "GEMINI_API_KEY": _env("GEMINI_API_KEY"),
             "GEMINI_MODEL": _env("GEMINI_MODEL", "gemini-2.5-flash"),
             "LLM_TIMEOUT_SECONDS": int(_env("LLM_TIMEOUT_SECONDS", 20)),
@@ -159,6 +167,16 @@ def _wants_json():
     return request.path.startswith("/api/")
 
 
+def _safe_back_url():
+    """The page the user came from, but only if it is on this site (no open redirect)."""
+    referrer = request.referrer
+    if referrer:
+        parsed = urlparse(referrer)
+        if parsed.netloc == request.host and parsed.path.startswith("/"):
+            return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    return "/"
+
+
 def _register_request_hooks(app):
     @app.before_request
     def _assign_request_id_and_check_csrf():
@@ -174,7 +192,7 @@ def _register_request_hooks(app):
     @app.context_processor
     def _template_globals():
         actor = current_actor()
-        links = NAVIGATION.get(actor.role, ()) if actor else ()
+        links = NAVIGATION.get(actor.role, ()) if actor else ANONYMOUS_NAVIGATION
         return {
             "csrf_token": csrf_token,
             "current_actor": actor,
@@ -194,7 +212,7 @@ def _register_error_handlers(app):
             flash("Please sign in to continue.", "error")
             return redirect(url_for("auth.login", next=request.path))
         flash(f"{error.message} ({error.status_code})", "error")
-        return redirect(request.referrer or "/")
+        return redirect(_safe_back_url())
 
     @app.errorhandler(HTTPException)
     def _http_error(error):
@@ -205,7 +223,10 @@ def _register_error_handlers(app):
     @app.errorhandler(Exception)
     def _unexpected_error(error):
         logger.exception("unexpected_error request_id=%s", get_request_id())
-        return _error_json(500, "INTERNAL_ERROR", "An unexpected error occurred.")
+        if _wants_json():
+            return _error_json(500, "INTERNAL_ERROR", "An unexpected error occurred.")
+        # Pages get an HTML error page with the reference id, never a stack trace.
+        return render_template("error.html", request_id=get_request_id()), 500
 
 
 def _register_controller_blueprints(app):
@@ -224,8 +245,10 @@ def session_display_name():
 def home_url_for(actor, app):
     if actor is None:
         return url_for("auth.login") if "auth.login" in app.view_functions else None
-    endpoint = ROLE_HOME_ENDPOINTS.get(actor.role)
-    return url_for(endpoint) if endpoint in app.view_functions else None
+    for endpoint in ROLE_HOME_ENDPOINTS.get(actor.role, ()):
+        if endpoint in app.view_functions:
+            return url_for(endpoint)
+    return None
 
 
 def _register_core_routes(app):
@@ -240,7 +263,6 @@ def _register_core_routes(app):
     def health():
         return jsonify({"status": "ok", "config": app.config["CONFIG_NAME"]})
 
-
 def create_app(config_name=None, overrides=None):
     load_environment()
     app = Flask(
@@ -253,7 +275,9 @@ def create_app(config_name=None, overrides=None):
     if overrides:
         app.config.update(overrides)
     logging.basicConfig(level=logging.DEBUG if app.config["DEBUG"] else logging.INFO)
-    Database().init_app(app)
+    database = Database().init_app(app)
+    if database.is_sqlite:
+        database.create_tables()  # PostgreSQL tables come from deployment/schema.sql
     _register_request_hooks(app)
     _register_error_handlers(app)
     _register_core_routes(app)

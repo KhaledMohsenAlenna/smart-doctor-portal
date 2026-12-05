@@ -27,6 +27,12 @@ class ForbiddenException(DomainException):
     default_message = "You are not allowed to perform this action."
 
 
+class AccountLockedException(DomainException):
+    status_code = 423
+    error_code = "ACCOUNT_LOCKED"
+    default_message = "Too many failed attempts. The account is locked for a few minutes."
+
+
 class NotFoundException(DomainException):
     status_code = 404
     error_code = "NOT_FOUND"

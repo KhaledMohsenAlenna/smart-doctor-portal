@@ -1,92 +1,91 @@
-from datetime import datetime, timedelta
+"""Shared fixtures: the real app on an in-memory SQLite database with a small data set."""
+from datetime import timedelta
 
 import pytest
 
-from src.backend.dev_app import create_dev_app
-from src.backend.extensions import db
-from src.backend.middleware import login_required, roles_required
-from src.backend.models import (AvailabilitySlot, Clinic, Doctor, Specialty, User)
-from src.backend.services import crypto
+from backend.app import create_app
+from backend.daos.base_dao import BaseDAO
+from backend.models import (AccountStatus, Appointment, AppointmentStatus, AvailabilitySlot, Clinic, ClinicAdmin, Doctor, Patient,
+                            Role, SlotStatus, Specialty, User, utcnow)
 
-PASSWORD = "Secret123"
+API_HEADERS = {"X-Requested-With": "fetch"}  # anti-CSRF header required on /api/ writes
 
 
-@pytest.fixture()
+@pytest.fixture
 def app():
-    app = create_dev_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://",
-                          "BCRYPT_ROUNDS": 4, "SECRET_KEY": "test-secret"})
-
-    @app.get("/api/v1/_test/doctor-only")
-    @roles_required("DOCTOR")
-    def _doctor_only():
-        return {"ok": True}
-
-    @app.get("/api/v1/_test/any-user")
-    @login_required
-    def _any_user():
-        return {"ok": True}
-
-    @app.post("/api/v1/_test/change")
-    @login_required
-    def _change():
-        return {"ok": True}
-
+    app = create_app("testing", {"DATABASE_URL": "sqlite:///:memory:", "GEMINI_API_KEY": None})
     yield app
-    with app.app_context():
-        db.session.remove()
-        db.drop_all()
+    app.extensions["database"].dispose()
 
 
-@pytest.fixture()
-def client(app):
-    return app.test_client()
+@pytest.fixture
+def database(app):
+    return app.extensions["database"]
 
 
-def make_user(email, role="PATIENT", status="ACTIVE"):
-    u = User(email=email, password_hash=crypto.hash_password(PASSWORD, 4),
-             role=role, status=status)
-    db.session.add(u)
-    db.session.flush()
-    return u
+def _save(database, entity):
+    return BaseDAO(database, type(entity)).save(entity)
 
 
-@pytest.fixture()
-def directory(app):
-    """2 clinics (one inactive), 2 specialties, 4 doctors (one inactive)."""
-    with app.app_context():
-        cardio = Specialty(name="Cardiology")
-        derma = Specialty(name="Dermatology")
-        c1 = Clinic(name="Nile Clinic", timezone="Africa/Cairo", is_active=True)
-        c2 = Clinic(name="Closed Clinic", timezone="Africa/Cairo", is_active=False)
-        db.session.add_all([cardio, derma, c1, c2])
-        db.session.flush()
+def _user(database, email, role):
+    return _save(database, User(email=email, password_hash=User.hash_password("test-password-1"), role=role,
+                                status=AccountStatus.ACTIVE, failed_logins=0))
 
-        def doc(n, spec, clinic, active=True):
-            u = make_user(f"doc{n}@x.com", role="DOCTOR")
-            d = Doctor(user_id=u.user_id, specialty_id=spec.specialty_id,
-                       clinic_id=clinic.clinic_id, full_name=n, is_active=active)
-            db.session.add(d)
-            db.session.flush()
-            return d
 
-        d1 = doc("Ahmed Cardio", cardio, c1)
-        d2 = doc("Sara Derma", derma, c1)
-        d3 = doc("Inactive Doc", cardio, c1, active=False)
-        d4 = doc("Hidden Clinic Doc", cardio, c2)
+@pytest.fixture
+def data(app, database):
+    """Two clinics, an admin of clinic A, two doctors in clinic A, a patient and three appointments."""
+    with app.app_context(), database.transaction():
+        clinic_a = _save(database, Clinic(name="Clinic A", timezone="Africa/Cairo", is_active=True))
+        clinic_b = _save(database, Clinic(name="Clinic B", timezone="Europe/London", is_active=True))
+        cardio = _save(database, Specialty(name="Cardiology"))
+        admin = _user(database, "admin@test.local", Role.CLINIC_ADMIN)
+        _save(database, ClinicAdmin(user_id=admin.user_id, clinic_id=clinic_a.clinic_id))
+        doc_user = _user(database, "doc1@test.local", Role.DOCTOR)
+        doctor = _save(database, Doctor(user_id=doc_user.user_id, clinic_id=clinic_a.clinic_id,
+                                        specialty_id=cardio.specialty_id, full_name="Doctor One", is_active=True))
+        other_user = _user(database, "doc2@test.local", Role.DOCTOR)
+        other = _save(database, Doctor(user_id=other_user.user_id, clinic_id=clinic_a.clinic_id,
+                                       specialty_id=cardio.specialty_id, full_name="Doctor Two", is_active=True))
+        pat_user = _user(database, "patient@test.local", Role.PATIENT)
+        patient = _save(database, Patient(user_id=pat_user.user_id, full_name="Pat Ient"))
 
-        tomorrow = datetime.utcnow().replace(hour=9, minute=0, second=0,
-                                             microsecond=0) + timedelta(days=1)
-        later = tomorrow + timedelta(days=3)
+        now = utcnow()
 
-        def slot(d, start, status="OPEN"):
-            db.session.add(AvailabilitySlot(doctor_id=d.doctor_id, starts_at=start,
-                                            ends_at=start + timedelta(minutes=30),
-                                            status=status))
-        slot(d1, later)
-        slot(d1, tomorrow)                       # nearest OPEN slot of d1
-        slot(d1, tomorrow - timedelta(hours=5), "BOOKED")   # must be ignored
-        slot(d3, tomorrow)
-        db.session.commit()
-        return {"d1": d1.doctor_id, "d2": d2.doctor_id, "d3": d3.doctor_id,
-                "d4": d4.doctor_id, "cardio": cardio.specialty_id,
-                "derma": derma.specialty_id, "tomorrow": tomorrow}
+        def booked(doc, start):
+            slot = _save(database, AvailabilitySlot(doctor_id=doc.doctor_id, starts_at=start,
+                                                    ends_at=start + timedelta(minutes=30),
+                                                    status=SlotStatus.BOOKED, version=1))
+            return _save(database, Appointment(patient_id=patient.patient_id, slot_id=slot.slot_id,
+                                               status=AppointmentStatus.BOOKED, reschedule_count=0,
+                                               created_at=now))
+
+        result = {
+            "clinic_a": clinic_a.clinic_id, "clinic_b": clinic_b.clinic_id, "specialty": cardio.specialty_id,
+            "admin": (admin.user_id, Role.CLINIC_ADMIN, clinic_a.clinic_id),
+            "doctor_user": (doc_user.user_id, Role.DOCTOR, clinic_a.clinic_id),
+            "patient_user": (pat_user.user_id, Role.PATIENT, clinic_a.clinic_id),
+            "doctor": doctor.doctor_id,
+            "past_appt": booked(doctor, now - timedelta(hours=1)).appointment_id,
+            "future_appt": booked(doctor, now + timedelta(hours=3)).appointment_id,
+            "other_appt": booked(other, now - timedelta(hours=1)).appointment_id,
+        }
+    return result
+
+
+@pytest.fixture
+def login(app):
+    """login((user_id, role, clinic_id)) -> test client with that user in the session."""
+    def _login(identity):
+        user_id, role, clinic_id = identity
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["actor_id"] = user_id
+            session["role"] = role.value
+            session["clinic_id"] = clinic_id
+            session["csrf_token"] = CSRF_TOKEN
+        return client
+    return _login
+
+
+CSRF_TOKEN = "test-csrf-token"

@@ -1,11 +1,17 @@
-from src.backend.extensions import db
-from src.backend.models import Clinic
+from sqlalchemy import select
+
+from ..models import Clinic
 from .base_dao import BaseDAO
 
 
 class ClinicDAO(BaseDAO):
     model = Clinic
 
-    def list_active(self):
-        return (db.session.query(Clinic).filter(Clinic.is_active.is_(True))
-                .order_by(Clinic.name).all())
+    def __init__(self, database):
+        super().__init__(database)
+
+    def find_all(self):
+        return list(self.session.execute(select(Clinic).order_by(Clinic.name)).scalars().all())
+
+    def find_by_name(self, name):
+        return self.find_one_by(name=name)

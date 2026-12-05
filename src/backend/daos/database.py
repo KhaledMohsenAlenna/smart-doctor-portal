@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from ..models.exceptions import ConflictException, ServiceUnavailableException
 
@@ -20,6 +21,11 @@ class Database:
         options = {"pool_pre_ping": True}
         if url.startswith("postgresql"):
             options["connect_args"] = {"options": "-c timezone=UTC"}
+        elif url.startswith("sqlite"):
+            # Local development and tests only; PostgreSQL stays the project database.
+            options["connect_args"] = {"check_same_thread": False}
+            if ":memory:" in url or url in ("sqlite://", "sqlite:///"):
+                options["poolclass"] = StaticPool
         options.update(engine_options)
         self._engine = create_engine(url, **options)
         self._scoped_session = scoped_session(
@@ -82,6 +88,16 @@ class Database:
             raise
         finally:
             raw_connection.close()
+
+    def create_tables(self):
+        """Creates the tables from the models. Used for SQLite; PostgreSQL uses deployment/schema.sql."""
+        from ..models import Base
+
+        Base.metadata.create_all(self._engine)
+
+    @property
+    def is_sqlite(self):
+        return self._engine is not None and self._engine.dialect.name == "sqlite"
 
     def ping(self):
         with self._engine.connect() as connection:

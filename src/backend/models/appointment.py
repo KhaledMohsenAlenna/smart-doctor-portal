@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, enum_column_type, utcnow
@@ -11,6 +11,11 @@ from .exceptions import InvalidStateException
 
 class Appointment(Base):
     __tablename__ = "appointments"
+    # Same partial unique index as schema.sql: at most one BOOKED appointment per slot.
+    __table_args__ = (
+        Index("uq_appointments_active_slot", "slot_id", unique=True,
+              postgresql_where=text("status = 'BOOKED'"), sqlite_where=text("status = 'BOOKED'")),
+    )
 
     LEGAL_TRANSITIONS = {
         AppointmentStatus.BOOKED: {
@@ -55,10 +60,17 @@ class Appointment(Base):
         self.cancelled_at = now or utcnow()
         self.cancel_reason = (reason or f"CANCELLED_BY_{by}")[:255]
 
-    def complete(self):
+    def _ensure_started(self, now):
+        # Design Appendix C: a doctor closes an appointment only after the slot start time.
+        if now is not None and self.slot is not None and now < self.slot.starts_at:
+            raise InvalidStateException("The appointment has not started yet.")
+
+    def complete(self, now=None):
+        self._ensure_started(now)
         self._transition(AppointmentStatus.COMPLETED)
 
-    def mark_no_show(self):
+    def mark_no_show(self, now=None):
+        self._ensure_started(now)
         self._transition(AppointmentStatus.NO_SHOW)
 
 

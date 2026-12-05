@@ -1,8 +1,12 @@
 from datetime import datetime
 from typing import Optional
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import ForeignKey, Integer, String, Text
+
+try:
+    from pgvector.sqlalchemy import Vector
+except ImportError:  # local SQLite run without pgvector installed: store the vector as text
+    Vector = None
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, enum_column_type
@@ -65,7 +69,7 @@ class KnowledgeChunk(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding_ref: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
-    embedding = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=True)
+    embedding = mapped_column(Vector(EMBEDDING_DIMENSIONS) if Vector else Text, nullable=True)
 
     @staticmethod
     def build_embedding_ref(document_id, version, chunk_index):
