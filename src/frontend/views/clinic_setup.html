@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Clinics & specialties{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Clinics, specialties and doctors</h1>
+</div>
+
+<div class="two-columns">
+  <!-- UC-25 clinics -->
+  <section class="card" aria-labelledby="clinics-title">
+    <h2 class="card-title" id="clinics-title">Clinics</h2>
+    <ul class="plain-list">
+      {% for clinic in clinics %}
+      <li>
+        {% if clinic.clinic_id == own_clinic_id %}
+        <form method="POST" action="{{ url_for('clinic_admin.update_clinic', clinic_id=clinic.clinic_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <span class="badge badge-info">Your clinic</span>
+          <div class="field-row">
+            <div><label class="label" for="clinic-name">Name</label>
+              <input id="clinic-name" name="name" value="{{ clinic.name }}" required maxlength="120"></div>
+            <div><label class="label" for="clinic-tz">Time zone</label>
+              <input id="clinic-tz" name="timezone" value="{{ clinic.timezone }}" required maxlength="50"></div>
+          </div>
+          <label class="small"><input type="checkbox" name="is_active" class="checkbox" {% if clinic.is_active %}checked{% endif %}> Active</label>
+          <div class="button-row"><button class="btn btn-primary btn-small" type="submit">Save clinic</button></div>
+        </form>
+        {% else %}
+          {{ clinic.name }} <span class="muted small">· {{ clinic.timezone }}{% if not clinic.is_active %} · inactive{% endif %}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <h3 class="small-title">Add a clinic</h3>
+    <form method="POST" action="{{ url_for('clinic_admin.create_clinic') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field-row">
+        <input name="name" placeholder="Clinic name" required maxlength="120" aria-label="Clinic name">
+        <input name="timezone" value="Africa/Cairo" required maxlength="50" aria-label="Time zone">
+      </div>
+      <button class="btn btn-small" type="submit">Add clinic</button>
+    </form>
+  </section>
+
+  <!-- UC-27 specialties -->
+  <section class="card" aria-labelledby="specialties-title">
+    <h2 class="card-title" id="specialties-title">Specialties</h2>
+    <div class="slot-list">
+      {% for specialty in specialties %}<span class="slot static">{{ specialty.name }}</span>{% else %}<span class="muted">None yet.</span>{% endfor %}
+    </div>
+    <h3 class="small-title">Add a specialty</h3>
+    <form method="POST" action="{{ url_for('clinic_admin.create_specialty') }}" class="ask-row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input name="name" placeholder="e.g. Neurology" required maxlength="80" aria-label="Specialty name">
+      <button class="btn" type="submit">Add</button>
+    </form>
+  </section>
+</div>
+
+<!-- UC-26 doctors -->
+<section class="card spaced" aria-labelledby="doctors-title">
+  <h2 class="card-title" id="doctors-title">Doctors in your clinic</h2>
+  <table class="table">
+    <thead><tr><th>Name</th><th>Specialty</th><th>Status</th><th class="actions">Actions</th></tr></thead>
+    <tbody>
+    {% for doctor in doctors %}
+      <tr>
+        <td>{{ doctor.full_name }}</td>
+        <td>{{ doctor.specialty.name }}</td>
+        <td>{% if doctor.is_active %}<span class="badge badge-published">Active</span>{% else %}<span class="badge badge-expired">Inactive</span>{% endif %}</td>
+        <td class="actions">
+          <form method="POST" action="{{ url_for('clinic_admin.set_doctor_active', doctor_id=doctor.doctor_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="is_active" value="{{ 'false' if doctor.is_active else 'true' }}">
+            <button class="btn btn-small {{ 'btn-danger' if doctor.is_active else '' }}" type="submit">{{ 'Deactivate' if doctor.is_active else 'Activate' }}</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="empty">No doctors yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3 class="small-title">Add a doctor</h3>
+  <form method="POST" action="{{ url_for('clinic_admin.create_doctor') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field-row">
+      <div><label class="label" for="d-name">Full name</label><input id="d-name" name="full_name" required maxlength="120"></div>
+      <div><label class="label" for="d-spec">Specialty</label>
+        <select id="d-spec" name="specialty_id" required>
+          {% for specialty in specialties %}<option value="{{ specialty.specialty_id }}">{{ specialty.name }}</option>{% endfor %}
+        </select></div>
+      <div><label class="label" for="d-email">E-mail (login)</label><input id="d-email" name="email" type="email" required maxlength="255"></div>
+      <div><label class="label" for="d-pass">Temporary password</label><input id="d-pass" name="password" type="password" minlength="8" required autocomplete="new-password"></div>
+    </div>
+    <label class="label" for="d-bio">Short bio</label>
+    <textarea id="d-bio" name="bio" rows="2" maxlength="2000"></textarea>
+    <button class="btn btn-primary" type="submit">Add doctor</button>
+  </form>
+</section>
+{% endblock %}

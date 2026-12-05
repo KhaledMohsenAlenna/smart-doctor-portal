@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Doctor workspace{% endblock %}
+{% macro hours_row(weekday, start, end) %}
+<div class="hours-row">
+  <select name="weekday" aria-label="Day">
+    {% for day in weekday_order %}
+    <option value="{{ day }}" {% if day == weekday %}selected{% endif %}>{{ weekday_names[day] }}</option>
+    {% endfor %}
+  </select>
+  <input type="time" name="start" value="{{ start }}" aria-label="Start time">
+  <span class="muted small">to</span>
+  <input type="time" name="end" value="{{ end }}" aria-label="End time">
+</div>
+{% endmacro %}
+
+{% block content %}
+{% set doctor = schedule.doctor %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Doctor workspace</h1>
+    <p class="muted small">{{ doctor.full_name }} · {{ doctor.specialty.name }} · {{ doctor.clinic.name }} · times in {{ schedule.timezone }}</p>
+  </div>
+</div>
+
+<div class="two-columns wide-left">
+  <!-- UC-19 / UC-20 -->
+  <section class="card" aria-labelledby="schedule-title">
+    <div class="card-header">
+      <h2 class="card-title" id="schedule-title">Schedule</h2>
+      <form method="GET" action="{{ url_for('doctor.workspace') }}" class="date-nav">
+        <a class="btn btn-small" href="{{ url_for('doctor.workspace', date=schedule.previous_date) }}" aria-label="Previous day">&larr;</a>
+        <input type="date" name="date" value="{{ schedule.date }}" aria-label="Day" onchange="this.form.submit()">
+        <a class="btn btn-small" href="{{ url_for('doctor.workspace', date=schedule.next_date) }}" aria-label="Next day">&rarr;</a>
+        <a class="btn btn-small" href="{{ url_for('doctor.workspace') }}">Today</a>
+      </form>
+    </div>
+    <table class="table">
+      <thead><tr><th>Time</th><th>Patient</th><th>Status</th><th class="actions">Actions</th></tr></thead>
+      <tbody>
+      {% for a in schedule.appointments %}
+        <tr>
+          <td>{{ a.start }} – {{ a.end }}</td>
+          <td>{{ a.patient_name }}</td>
+          <td><span class="badge status-{{ a.status|lower }}">{{ a.status.replace('_', '-').title() }}</span></td>
+          <td class="actions">
+            {% if a.can_update %}
+              {% for status, label in (('COMPLETED', 'Completed'), ('NO_SHOW', 'No-show')) %}
+              <form method="POST" action="{{ url_for('doctor.update_status', appointment_id=a.appointment_id) }}" class="inline-form"
+                    onsubmit="return confirm('Mark this appointment as {{ label }}? This cannot be undone.')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="status" value="{{ status }}">
+                <input type="hidden" name="date" value="{{ schedule.date }}">
+                <button class="btn btn-small {{ 'btn-primary' if status == 'COMPLETED' else 'btn-danger' }}" type="submit">{{ label }}</button>
+              </form>
+              {% endfor %}
+            {% elif a.status == 'BOOKED' %}
+              <span class="muted small">After start time</span>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="empty">No appointments on this day.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- UC-40 -->
+  <section class="card" aria-labelledby="slots-title">
+    <h2 class="card-title" id="slots-title">Open slots for booking</h2>
+    <p class="muted small">Creates bookable slots from your working hours. Running it again only adds slots that are missing.</p>
+    <form method="POST" action="{{ url_for('doctor.generate_slots') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="days">Days ahead</label>
+      <input type="number" id="days" name="days" min="1" max="365" value="14" required>
+      <button class="btn btn-primary btn-block" type="submit">Generate slots</button>
+    </form>
+  </section>
+</div>
+
+<!-- UC-21 -->
+<section class="card spaced" aria-labelledby="hours-title">
+  <h2 class="card-title" id="hours-title">Weekly working hours</h2>
+  <p class="muted small">Hours on the same day must not overlap. To remove a row, clear its two times and save.</p>
+  <form method="POST" action="{{ url_for('doctor.save_working_hours') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="hours-grid">
+      {% for row in hours %}
+        {{ hours_row(row.weekday, row.start_time.strftime('%H:%M'), row.end_time.strftime('%H:%M')) }}
+      {% endfor %}
+      {% for _ in range(empty_rows) %}
+        {{ hours_row(6, '', '') }}
+      {% endfor %}
+    </div>
+    <div class="button-row">
+      <button class="btn btn-primary" type="submit">Save working hours</button>
+    </div>
+  </form>
+</section>
+{% endblock %}
