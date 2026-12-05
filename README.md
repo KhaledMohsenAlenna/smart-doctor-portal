@@ -1,97 +1,180 @@
-# Doctor Appointment & Patient Portal - Phase 4 end-to-end (S1-S7)
+# ClinicCare — Smart Doctor & Patient Portal
 
-PostgreSQL 16 + pgvector, Flask MVC (controllers -> services -> DAOs -> models), Jinja2 views, free Gemini 2.5 Flash with an offline fallback.
+An AI-powered healthcare appointment and clinic management platform built with **Python (Flask)** and **PostgreSQL (`pgvector`)**. ClinicCare combines atomic appointment scheduling, role-based clinical workflows, and a bilingual (Arabic and English) Hybrid Retrieval-Augmented Generation (RAG) assistant with real-time voice interaction.
 
-## Run
+---
 
+## System Architecture
+
+The application enforces a strict **MVC + Service/DAO + Adapter** architecture to separate HTTP routing, business logic, data persistence, and external AI/speech providers.
+
+```text
++-------------------------------------------------------------------+
+|                     Presentation Layer (Views)                    |
+|   Patient Portal  |  AI Chat & Voice UI  |  Doctor & Admin Views  |
++---------------------------------+---------------------------------+
+                                  |
++---------------------------------v---------------------------------+
+|                        Controller Layer                           |
+|   Auth  |  Booking  |  Doctor  |  Clinic Admin  |  Chat & RAG     |
++---------------------------------+---------------------------------+
+                                  |
++---------------------------------v---------------------------------+
+|                          Service Layer                            |
+|  Booking & Schedule Rules  |  Knowledge Governance  |  Audit Log  |
+|  Hybrid RAG Assistant      |  Admin AI Copilot      |  Support    |
++----------------+---------------------------------+----------------+
+                 |                                 |
++----------------v----------------+ +--------------v----------------+
+|         Adapter Layer           | |          DAO Layer            |
+|  - Groq / Gemini LLM Failover   | |  - 21 Domain DAOs + BaseDAO   |
+|  - pgvector Hybrid Retriever    | |  - Transactional Boundaries   |
+|  - Gemini STT & Edge-TTS        | |  - Append-Only Audit Events   |
++----------------+----------------+ +--------------+----------------+
+                 |                                 |
+                 +----------------+----------------+
+                                  |
++---------------------------------v---------------------------------+
+|                 PostgreSQL 16 + pgvector Database                 |
+|     21 Normalized Tables  |  Partial Unique Booking Indexes       |
++-------------------------------------------------------------------+
+```
+
+---
+
+## Core Capabilities
+
+### 1. Bilingual Hybrid RAG & Multi-LLM Assistant (`/assistant`)
+* **Grounded Policy Q&A:** Combines dense semantic vector retrieval (`pgvector` + `gemini-embedding-001`) with lexical matching to answer patient questions strictly from approved clinic knowledge documents.
+* **Resilient Multi-Provider Inference:** Routes primary inference through **Groq (`llama-3.1-8b-instant`)** with automatic failover to **Google Gemini (`gemini-2.5-flash`)** to guarantee uptime.
+* **Conversational Actions:** Allows patients to search doctors, book new slots, reschedule, or cancel existing appointments directly through natural conversation in Arabic or English.
+
+### 2. Real-Time Voice Interaction Pipeline (STT & TTS)
+* **Speech-to-Text (STT):** Transcribes bilingual voice messages and live voice sessions using Google Gemini.
+* **Text-to-Speech (TTS):** Synthesizes natural Arabic (`ar-EG-SalmaNeural`) and English (`en-US-AriaNeural`) speech responses via Edge-TTS for hands-free calls and message playback.
+
+### 3. Knowledge Governance (`/admin/knowledge`)
+* Provides an administrative lifecycle workflow to draft, review, approve, and publish clinic policy documents.
+* Automatically chunks approved documents and indexes their vector embeddings into `pgvector`.
+
+### 4. Administrative AI Copilot & Support Queue (`/admin/copilot`, `/admin/support`)
+* **Admin Copilot:** Enables administrators to onboard doctors, open clinical schedule slots, and query operational metrics using natural-language commands.
+* **Human Escalation Queue:** Automatically routes unresolved or complex patient conversations from the AI assistant to a dedicated administrative support queue.
+
+### 5. Clinical Operations & Atomic Scheduling (`/doctors`, `/book`, `/dashboard`, `/doctor/workspace`, `/admin/clinics`)
+* **Concurrency-Safe Booking:** Enforces database-level transactional locks and partial unique indexes to eliminate double-booking race conditions.
+* **Doctor Workspace:** Enables physicians to manage daily appointments, consultation statuses, and availability windows.
+* **Security & Traceability:** Implements session authentication, role-based access control (`Patient`, `Doctor`, `Admin`), and an append-only audit trail.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend Framework** | Python 3.11+, Flask, SQLAlchemy |
+| **Database & Vector Store** | PostgreSQL 16, `pgvector`, Psycopg |
+| **LLM & Embeddings** | Groq API (`llama-3.1-8b-instant`), Google Gemini API (`gemini-2.5-flash`, `gemini-embedding-001`) |
+| **Speech Pipeline** | Google Gemini (STT), Edge-TTS (TTS) |
+| **Frontend** | HTML5, CSS3, Vanilla JavaScript (Web Audio / MediaRecorder API) |
+| **Testing & Deployment** | Pytest, Docker Compose |
+
+---
+
+## Repository Structure
+
+```text
+smart-doctor-portal/
+├── deployment/
+│   ├── .env.example                 # Environment variable template
+│   ├── docker-compose.yml           # PostgreSQL 16 + pgvector container setup
+│   ├── schema.sql                   # Relational schema & vector indexes (21 tables)
+│   └── seed.py                      # Initial clinic, doctor, patient, and policy seed data
+├── src/
+│   ├── backend/
+│   │   ├── adapters/                # LLM failover, vector search, and STT/TTS adapters
+│   │   ├── controllers/             # HTTP route handlers and request validation
+│   │   ├── daos/                    # Data Access Objects isolating SQL queries
+│   │   ├── middleware/              # Authentication, RBAC guards, and error handlers
+│   │   ├── models/                  # SQLAlchemy domain models and enums
+│   │   ├── services/                # Business logic, RAG orchestration, and audit services
+│   │   └── app.py                   # Flask application factory
+│   └── frontend/
+│       ├── css/                     # Application stylesheets
+│       └── views/                   # Jinja2 HTML templates
+├── tests/
+│   ├── unit/                        # Unit tests for RAG governance, support, and services
+│   └── e2e_verify.py                # End-to-end integration verification suite
+├── pytest.ini
+└── requirements.txt
+```
+
+---
+
+## Local Setup & Installation
+
+### 1. Clone the Repository and Configure Environment
+```bash
+git clone [https://github.com/KhaledMohsenAlenna/smart-doctor-portal.git](https://github.com/KhaledMohsenAlenna/smart-doctor-portal.git)
+cd smart-doctor-portal
+python -m venv .venv
+```
+
+Activate the virtual environment:
+* **Windows:** `.venv\Scripts\activate`
+* **Linux / macOS:** `source .venv/bin/activate`
+
+Install dependencies:
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Configure Environment Variables
+Copy the example configuration file and add your API keys:
 ```bash
 cp deployment/.env.example .env
-docker compose -f deployment/docker-compose.yml --env-file .env up -d
-pip install -r requirements.txt -r requirements-speech.txt
+```
+
+Update `.env` with your credentials:
+```env
+DATABASE_URL=postgresql+psycopg://portal:portal_dev_password@localhost:5432/portal
+GROQ_API_KEY=your_groq_api_key
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-2.5-flash
+EMBEDDING_BACKEND=gemini
+STT_ENGINE=gemini
+TTS_ENGINE=edge-tts
+```
+
+### 3. Start PostgreSQL (`pgvector`) and Seed the Database
+```bash
+docker compose -f deployment/docker-compose.yml up -d
+psql -U portal -d portal -h localhost -p 5432 -f deployment/schema.sql
 python deployment/seed.py
-flask --app "src.backend.app:create_app('development')" run
+```
+
+### 4. Run the Application
+```bash
+python -m src.backend.app
+```
+The portal will be available at `http://127.0.0.1:5001`.
+
+---
+
+## Running Tests
+
+Execute the automated unit and integration test suite using `pytest`:
+```bash
 pytest
 ```
 
-Open http://localhost:5000 and log in. Every demo account uses the password `ClinicCare2026` (also shown on the login page in development):
+---
 
-| Email | Role | Lands on |
-| --- | --- | --- |
-| mona.hassan@example.test | PATIENT | S4 dashboard + assistant |
-| omar.adel@example.test | PATIENT | S4 dashboard + assistant |
-| dr.ahmed@cliniccare.test | DOCTOR (Downtown) | S7 workspace |
-| dr.sara@cliniccare.test | DOCTOR (Nasr City) | S7 workspace |
-| admin@cliniccare.test | CLINIC_ADMIN (Downtown) | S6 admin console |
+## Module Ownership & Branch Structure
 
-Seed data: 2 clinics, 3 specialties, open slots for the next 10 days, 2 booked appointments, and 5 knowledge documents in ClinicCare Downtown: 3 PUBLISHED (cancellation policy, clinic hours, booking steps and insurance), 1 DRAFT (parking) and 1 published-but-expired (Ramadan hours, never retrievable).
-
-Set `GEMINI_API_KEY` (free key from Google AI Studio) to use Gemini 2.5 Flash for answers, the admin copilot and speech-to-text. Without a key everything still works offline: grounded quoting for answers, a rule-based copilot, and browser speech recognition. Text-to-speech uses edge-tts, then pyttsx3, then the browser.
-
-## Screens
-
-| Screen | Route | Role |
-| --- | --- | --- |
-| S1 Login / Register | /login, /register, POST /logout | everyone |
-| S2 Doctor search | /doctors | PATIENT |
-| S3 Booking | /appointments/book/{slot_id} | PATIENT (transaction + `uq_appointments_active_slot`, 409 on conflict, audited) |
-| S4 Dashboard + assistant | /dashboard | PATIENT |
-| S5 Clinics and specialties | /admin/clinics | CLINIC_ADMIN |
-| S6 Admin console + AI copilot + doctor toggle | /admin/knowledge | CLINIC_ADMIN |
-| S7 Doctor workspace | /doctor/workspace | DOCTOR |
-
-## Role rules in the assistant
-
-- **Patient**: read-only. Chat writes only `chat_sessions` / `chat_messages`. Booking, cancelling or editing requests are refused (audited `ASSISTANT_WRITE_DENIED`). "My appointments" questions are answered from the database, filtered by the session patient's `patient_id`. Asking about other patients returns 403 (audited `PATIENT_SCOPE_VIOLATION`). Questions about drafts, unpublished or expired documents are refused. Clinical questions are refused before any LLM call. Retrieval is limited to the selected clinic, PUBLISHED and non-expired documents, then checked again in PostgreSQL. Retrieved text is passed as untrusted data. Any citation not in the verified set triggers an abstention with the staff-handoff prompt.
-- **Clinic admin copilot**: reads a snapshot of its own clinic (documents, appointment counts, doctors, specialties). It proposes at most one write from an allow-list (create/update draft, publish/unpublish, activate/deactivate doctor), and nothing runs until the admin presses Confirm. It runs in one transaction, re-checks clinic scope, and records `ADMIN_AI_DB_WRITE`.
-
-## File groups and commits
-
-### Group A - shared DB foundation (Commit 1, `main`)
-
-Everything here is used by more than one slice, so it lives on `main`. This includes the entity DAOs, `audit_service.py`, `base.html` and `style.css`, which both your slice and the teammates' screens import.
-
-```bash
-git checkout main && git pull
-git add .gitignore README.md requirements.txt requirements-speech.txt pytest.ini deployment/
-git add src/backend/__init__.py src/backend/app.py src/backend/models/ src/backend/middleware/
-git add src/backend/controllers/__init__.py src/backend/services/__init__.py src/backend/adapters/__init__.py
-git add src/backend/daos/__init__.py src/backend/daos/database.py src/backend/daos/base_dao.py
-git add src/backend/daos/user_dao.py src/backend/daos/patient_dao.py src/backend/daos/doctor_dao.py
-git add src/backend/daos/clinic_admin_dao.py src/backend/daos/clinic_dao.py src/backend/daos/specialty_dao.py
-git add src/backend/daos/booking_policy_dao.py src/backend/daos/slot_dao.py src/backend/daos/appointment_dao.py
-git add src/backend/daos/audit_event_dao.py src/backend/services/audit_service.py
-git add src/frontend/views/base.html src/frontend/css/style.css
-git commit -m "Add PostgreSQL 16 + pgvector schema, 21 models, shared DAOs, audit service, app factory and seed"
-git push origin main
-```
-
-### Group B - personal slice (Commits 2 and 3, `feature/db-ai-rag`)
-
-```bash
-git checkout -b feature/db-ai-rag
-git add src/backend/daos/knowledge_document_dao.py src/backend/daos/knowledge_chunk_dao.py
-git add src/backend/daos/chat_session_dao.py src/backend/daos/chat_message_dao.py
-git add src/backend/adapters/llm_adapter.py src/backend/adapters/vector_index_adapter.py src/backend/adapters/speech_adapter.py
-git add src/backend/services/knowledge_governance_service.py src/backend/services/knowledge_assistant_service.py
-git add src/backend/services/knowledge_admin_copilot_service.py
-git commit -m "Add pgvector RAG core, Gemini adapters, scoped patient assistant and admin copilot services"
-
-git add src/backend/controllers/knowledge_admin_controller.py src/backend/controllers/chat_controller.py
-git add src/frontend/views/patient_dashboard.html src/frontend/views/chat_widget.html src/frontend/views/knowledge_admin.html
-git add tests/unit/test_part1_rag_governance.py
-git commit -m "Add S4 patient dashboard and assistant, S6 admin console with AI copilot, voice and tests"
-git push -u origin feature/db-ai-rag
-```
-
-### Group C - teammates' screens (S1, S2, S3, S5, S7; not on your branch)
-
-```
-src/backend/controllers/auth_controller.py        src/backend/services/auth_service.py
-src/backend/controllers/booking_controller.py     src/backend/services/booking_service.py
-src/backend/controllers/doctor_controller.py      src/backend/services/doctor_workspace_service.py
-src/backend/controllers/clinic_admin_controller.py src/backend/services/clinic_setup_service.py
-src/frontend/views/login.html  register.html  doctor_search.html  appointment_booking.html
-src/frontend/views/doctor_workspace.html  clinic_setup.html
-```
-
-Each teammate copies their pair of controller + service + view onto their own branch. `app.py` registers every Blueprint it finds, and the navigation bar shows only the screens that exist, so each branch runs on its own.
+| Contributor | Branch | Assigned Modules & Responsibilities |
+| :--- | :--- | :--- |
+| **Khaled Mohsen** | `feature/ai-rag-assistant` | Database Architecture (21 tables + `pgvector`), Bilingual Hybrid RAG, Groq/Gemini Failover, Voice STT/TTS, Knowledge Governance, Admin Copilot, Support Queue |
+| **Ibrahim El-Qasaby** | `feature/doctor-workspace-integration` | System Integration, Doctor Workspace, Clinic Administration, Audit Trail, E2E Verification |
+| **May Ayman** | `feature/booking-patient-portal` | Atomic Appointment Booking, Rescheduling/Cancellation Flows, Patient Dashboard |
+| **Khaled Walid** | `feature/auth-doctor-search` | Authentication, Account Activation, Role-Based Access Control, Doctor Directory & Search |
