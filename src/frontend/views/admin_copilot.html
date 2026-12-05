@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}AI Copilot{% endblock %}
+{% block page_class %}page-wide{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><span class="eyebrow">CLINIC MANAGEMENT · AI COPILOT</span><h1 class="page-title">Admin AI Copilot</h1><p class="muted page-subtitle">Ask in English or Arabic. Every change is proposed first, then executed only after you confirm, and audited.</p></div>
+  <span class="pill pill-info">{{ copilot_mode }}</span>
+</div>
+
+<div class="kpi-grid">
+  <div class="card kpi"><span class="muted">Booked</span><strong>{{ appointment_counts.get('BOOKED', 0) }}</strong><small>Appointments</small></div>
+  <div class="card kpi"><span class="muted">Cancelled</span><strong>{{ appointment_counts.get('CANCELLED', 0) }}</strong><small>Appointments</small></div>
+  <div class="card kpi"><span class="muted">Active doctors</span><strong>{{ doctors|selectattr('active')|list|length }}</strong><small>of {{ doctors|length }}</small></div>
+  <div class="card kpi"><span class="muted">Open support</span><strong>{{ support_threads|length }}</strong><small>Patient threads</small></div>
+</div>
+
+<div class="workspace">
+  <aside class="workspace-side">
+    <section class="card side-card">
+      <span class="eyebrow">QUICK ACTIONS</span>
+      <div class="quick-prompts" aria-label="Admin quick actions">
+        {% for prompt in ("Show clinic KPIs", "Create a doctor", "Prepare a draft titled Visitor parking: Add the approved parking details.", "Publish the next eligible draft",
+                          "اعرض مؤشرات العيادة", "أضف طبيب جديد", "انشر المسودة التالية") %}
+        <form method="POST" action="{{ url_for('knowledge_admin.copilot_ask') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="prompt-chip" type="submit" name="text" value="{{ prompt }}" dir="auto">{{ prompt }}</button>
+        </form>
+        {% endfor %}
+        {% for doctor in doctors if doctor.active %}
+        <form method="POST" action="{{ url_for('knowledge_admin.copilot_ask') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="prompt-chip" type="submit" name="text" value="Create open slots for doctor #{{ doctor.doctor_id }} tomorrow from 09:00 to 12:00">Add slots · {{ doctor.name }}</button>
+        </form>
+        {% endfor %}
+        {% for thread in support_threads %}
+        <form method="POST" action="{{ url_for('knowledge_admin.copilot_ask') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="prompt-chip" type="submit" name="text" value="Reply to support thread #{{ thread.thread_id }}: We received your message and will follow up soon.">Reply · thread #{{ thread.thread_id }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card side-card" id="care-team">
+      <span class="eyebrow">CARE TEAM</span>
+      <ul class="row-list">
+        {% for doctor in doctors %}
+        <li>
+          <div><strong>{{ doctor.name }}</strong><span class="muted small block">#{{ doctor.doctor_id }} · {{ doctor.specialty }}</span></div>
+          <form method="POST" action="{{ url_for('knowledge_admin.toggle_doctor', doctor_id=doctor.doctor_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="active" value="{{ 'false' if doctor.active else 'true' }}">
+            <button type="submit" class="pill-button {{ 'pill-success' if doctor.active else 'pill-muted' }}" title="{{ 'Deactivate' if doctor.active else 'Activate' }}">{{ "Active" if doctor.active else "Inactive" }}</button>
+          </form>
+        </li>
+        {% else %}
+        <li class="empty">No doctors in this clinic.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </aside>
+
+  <section class="card workspace-main chat-card" id="copilot">
+    <ol class="chat-feed" aria-live="polite">
+      {% for entry in copilot_history %}
+      <li class="bubble {{ 'bubble-user' if entry.role == 'admin' else 'bubble-assistant' }}" {% if loop.last %}id="latest"{% endif %}>
+        <span class="bubble-meta">{{ "You" if entry.role == 'admin' else "Copilot" }}</span>
+        <p dir="auto">{{ entry.text }}</p>
+      </li>
+      {% else %}
+      <li class="empty">Ask about KPIs, documents or doctors, or request a change like “create a doctor”, “publish #3” or “أضف مواعيد للدكتور ٢ بكرة”.</li>
+      {% endfor %}
+    </ol>
+
+    {% if proposal %}
+    <div class="proposal">
+      <span class="pill pill-warning">Awaiting confirmation</span>
+      <p dir="auto">{{ proposal.summary }}</p>
+      {% if proposal.content %}<pre class="proposal-content" dir="auto">{{ proposal.content }}</pre>{% endif %}
+      <div class="button-row">
+        <form method="POST" action="{{ url_for('knowledge_admin.copilot_discard') }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn">Discard</button>
+        </form>
+        <form method="POST" action="{{ url_for('knowledge_admin.copilot_confirm') }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-primary">Confirm &amp; execute</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+    {% if one_time_token %}
+    <div class="proposal token-reveal" role="status">
+      <strong>One-time doctor setup token</strong>
+      <p>Copy this token now and share it with the doctor through a trusted channel. It expires in 24 hours and cannot be viewed again.</p>
+      <pre class="proposal-content">{{ one_time_token }}</pre>
+      {% if has_endpoint('auth.account_setup') %}<p class="small">Account setup page: <code>{{ url_for('auth.account_setup') }}</code></p>{% endif %}
+    </div>
+    {% endif %}
+
+    <form method="POST" action="{{ url_for('knowledge_admin.copilot_ask') }}" class="composer">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="visually-hidden" for="copilot-text">Request</label>
+      <textarea id="copilot-text" name="text" rows="2" maxlength="4000" dir="auto" required placeholder="How many appointments are booked? / كم عدد المواعيد المحجوزة؟"></textarea>
+      <button type="submit" class="btn btn-primary">Ask</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

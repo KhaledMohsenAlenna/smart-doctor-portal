@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Patient Support Inbox{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><span class="eyebrow">CLINIC MANAGEMENT · PATIENT CARE</span><h1 class="page-title">Patient Support Inbox</h1><p class="muted page-subtitle">Questions the AI could not answer from approved sources, and direct patient messages.</p></div>
+  <nav class="tabs" aria-label="Thread status">
+    <a href="{{ url_for('knowledge_admin.support_page', status='OPEN') }}" {% if status == 'OPEN' %}aria-current="page"{% endif %}>Open <span class="pill pill-warning">{{ open_count }}</span></a>
+    <a href="{{ url_for('knowledge_admin.support_page', status='RESOLVED') }}" {% if status == 'RESOLVED' %}aria-current="page"{% endif %}>Resolved</a>
+  </nav>
+</div>
+
+<div class="thread-list">
+  {% for thread in threads %}
+  <article class="card thread-card">
+    <header class="card-header">
+      <div><strong>{{ thread.patient.full_name if thread.patient else "Patient" }}</strong><span class="muted small block">Thread #{{ thread.thread_id }} · opened {{ thread.created_at.strftime('%d %b %Y · %H:%M') }}</span></div>
+      <span class="pill {{ 'pill-warning' if thread.status.value == 'OPEN' else 'pill-success' }}">{{ thread.status.value.title() }}</span>
+    </header>
+    {% if thread.question_context %}<p class="support-context" dir="auto"><span class="muted small">Unanswered AI question</span><br>{{ thread.question_context }}</p>{% endif %}
+    <ol class="chat-feed compact">
+      {% for message in thread.messages %}
+      <li class="bubble {{ 'bubble-admin' if message.sender_role.value == 'CLINIC_ADMIN' else 'bubble-user' }}">
+        <span class="bubble-meta">{{ "Clinic admin" if message.sender_role.value == "CLINIC_ADMIN" else "Patient" }} · <time>{{ message.created_at.strftime('%d %b · %H:%M') }}</time></span>
+        <p dir="auto">{{ message.body }}</p>
+      </li>
+      {% else %}<li class="empty">No messages in this thread yet.</li>{% endfor %}
+    </ol>
+    {% if thread.status.value == 'OPEN' %}
+    <form method="POST" action="{{ url_for('knowledge_admin.support_reply', thread_id=thread.thread_id) }}" class="composer">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="visually-hidden" for="support-reply-{{ thread.thread_id }}">Reply to patient</label>
+      <textarea id="support-reply-{{ thread.thread_id }}" name="body" rows="2" maxlength="4000" dir="auto" required placeholder="Reply to the patient…"></textarea>
+      <button type="submit" class="btn btn-primary">Send reply</button>
+    </form>
+    <form method="POST" action="{{ url_for('knowledge_admin.support_resolve', thread_id=thread.thread_id) }}" class="resolve-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">Mark resolved</button>
+    </form>
+    {% endif %}
+  </article>
+  {% else %}
+  <p class="card empty">{{ "No open patient support requests." if status == 'OPEN' else "No resolved threads yet." }}</p>
+  {% endfor %}
+</div>
+{% endblock %}

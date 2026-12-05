@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Knowledge documents{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><span class="eyebrow">CLINIC MANAGEMENT · KNOWLEDGE</span><h1 class="page-title">Knowledge documents</h1><p class="muted page-subtitle">Only published, unexpired documents are used by the patient assistant.</p></div>
+  <a class="btn" href="{{ url_for('knowledge_admin.support_page') }}">Patient Support Inbox · {{ support_open_count }} open</a>
+</div>
+
+<div class="kpi-grid">
+  <div class="card kpi"><span class="muted">Published</span><strong>{{ published_count }}</strong><small>Used by the assistant</small></div>
+  <div class="card kpi"><span class="muted">Drafts</span><strong>{{ draft_count }}</strong><small>Awaiting review</small></div>
+  <div class="card kpi"><span class="muted">Expired</span><strong>{{ expired_count }}</strong><small>Excluded from answers</small></div>
+  <a class="card kpi kpi-link" href="{{ url_for('knowledge_admin.support_page') }}"><span class="muted">Patient Support Inbox</span><strong>{{ support_open_count }}</strong><small>Open threads</small></a>
+</div>
+
+<div class="dash-grid wide">
+  <section class="card">
+    <div class="section-heading"><span class="eyebrow">GOVERNANCE</span><h2 class="card-title">Documents</h2>
+      <form method="POST" action="{{ url_for('knowledge_admin.reindex_form') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small" title="Re-embed all published documents with the active embedding backend">Re-index published</button>
+      </form>
+    </div>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Title</th><th>Ver.</th><th>Status</th><th>Expires</th><th>Chunks</th><th></th></tr></thead>
+      <tbody>
+        {% for document in documents %}
+        <tr {% if editing and editing.document_id == document.document_id %}class="selected"{% endif %}>
+          <td><strong dir="auto">{{ document.title }}</strong><span class="muted small block">#{{ document.document_id }} · {{ "Published " ~ document.published_at.strftime('%d %b %Y') if document.published_at else "Not published" }}</span></td>
+          <td>v{{ document.version }}</td>
+          <td>
+            <span class="pill {{ 'pill-success' if document.is_published else 'pill-warning' }}">{{ document.status.title() }}</span>
+            {% if document.is_expired %}<span class="pill pill-danger">Expired</span>{% endif %}
+          </td>
+          <td>{{ document.expires_at.strftime('%d %b %Y') if document.expires_at else "—" }}</td>
+          <td>{{ document.chunk_count }}</td>
+          <td class="actions">
+            {% if document.is_published %}
+            <form method="POST" action="{{ url_for('knowledge_admin.unpublish_form', document_id=document.document_id) }}" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-small btn-danger">Unpublish</button>
+            </form>
+            {% else %}
+            <a class="btn btn-small" href="{{ url_for('knowledge_admin.admin_page', edit=document.document_id) }}">Edit</a>
+            {% if document.can_publish %}
+            <form method="POST" action="{{ url_for('knowledge_admin.publish_form', document_id=document.document_id) }}" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-small btn-primary">Publish</button>
+            </form>
+            {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">No documents yet. Upload the first draft.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <div class="section-heading"><span class="eyebrow">DOCUMENT LIBRARY</span></div>
+    {% if editing %}
+    <h2 class="card-title">Edit draft · {{ editing.label }}</h2>
+    <form method="POST" action="{{ url_for('knowledge_admin.edit_form', document_id=editing.document_id) }}">
+    {% else %}
+    <h2 class="card-title">Upload draft</h2>
+    <p class="muted small">Uploading an existing title creates the next version; publishing it replaces the older published version.</p>
+    <form method="POST" action="{{ url_for('knowledge_admin.upload_form') }}">
+    {% endif %}
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="title">Title</label>
+      <input id="title" name="title" maxlength="200" dir="auto" value="{{ form.title }}" {% if editing %}readonly{% endif %} required>
+      {% if errors.title %}<span class="field-error">{{ errors.title }}</span>{% endif %}
+      <label class="label" for="content">Content</label>
+      <textarea id="content" name="content" rows="9" dir="auto" required placeholder="Approved, non-clinical text. Separate topics with blank lines.">{{ form.content }}</textarea>
+      {% if errors.content %}<span class="field-error">{{ errors.content }}</span>{% endif %}
+      <label class="label" for="expires_at">Expires on (optional)</label>
+      <input id="expires_at" name="expires_at" type="date" value="{{ form.expires_at }}">
+      {% if errors.expires_at %}<span class="field-error">{{ errors.expires_at }}</span>{% endif %}
+      <div class="button-row">
+        {% if editing %}<a class="btn" href="{{ url_for('knowledge_admin.admin_page') }}">Cancel</a>{% endif %}
+        <button type="submit" class="btn btn-primary">{{ "Save changes" if editing else "Save draft" }}</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
