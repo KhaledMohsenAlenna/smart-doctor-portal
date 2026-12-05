@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Doctor Appointment Portal</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="auth-wrap">
+  <div class="card">
+    <h1>Doctor Appointment Portal</h1>
+    <div class="tabs" role="tablist">
+      <button id="tab-login" role="tab" aria-selected="true" aria-controls="login-form">Log in</button>
+      <button id="tab-register" role="tab" aria-selected="false" aria-controls="register-form">Create account</button>
+    </div>
+    <div id="alert" class="alert" role="alert"></div>
+
+    <form id="login-form" novalidate>
+      <label for="login-email">E-mail</label>
+      <input id="login-email" type="email" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <button class="btn" type="submit" id="login-btn">Log in</button>
+    </form>
+
+    <form id="register-form" class="hidden" novalidate>
+      <label for="reg-name">Full name</label>
+      <input id="reg-name" autocomplete="name" required>
+      <div class="field-error" data-for="full_name"></div>
+      <label for="reg-email">E-mail</label>
+      <input id="reg-email" type="email" autocomplete="email" required>
+      <div class="field-error" data-for="email"></div>
+      <label for="reg-password">Password (8–64 characters, letters and digits)</label>
+      <input id="reg-password" type="password" autocomplete="new-password" required>
+      <div class="field-error" data-for="password"></div>
+      <label for="reg-phone">Phone (optional)</label>
+      <input id="reg-phone" type="tel" autocomplete="tel">
+      <div class="field-error" data-for="phone"></div>
+      <label for="reg-dob">Date of birth (optional)</label>
+      <input id="reg-dob" type="date">
+      <div class="field-error" data-for="date_of_birth"></div>
+      <button class="btn" type="submit" id="reg-btn">Create account</button>
+    </form>
+  </div>
+</main>
+<script src="/js/api.js"></script>
+<script src="/js/auth.js"></script>
+</body>
+</html>
