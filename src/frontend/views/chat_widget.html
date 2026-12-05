@@ -1,0 +1,292 @@
+{% extends "base.html" %}
+{% block title %}AI assistant{% endblock %}
+{% block page_class %}page-wide{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><span class="eyebrow">CLINIC ASSISTANT · المساعد الذكي</span><h1 class="page-title">How can we help, {{ patient_name }}?</h1><p class="muted page-subtitle">Ask in English or Arabic about doctors, open slots, clinic policies and your appointments.</p></div>
+  <div class="chat-actions"><span class="pill pill-info">Patient</span><span class="pill pill-success">{{ assistant_engine }}</span></div>
+</div>
+
+<div class="workspace assistant-layout">
+  <aside class="workspace-side assistant-sidebar">
+    <section class="card side-card">
+      <span class="eyebrow">CLINIC</span>
+      <form method="POST" action="{{ url_for('chat.select_clinic') }}" class="clinic-picker">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="clinic-select" class="visually-hidden">Clinic</label>
+        <select id="clinic-select" name="clinic_id">
+          {% for clinic in clinics %}<option value="{{ clinic.clinic_id }}" {% if clinic.clinic_id == selected_clinic_id %}selected{% endif %}>{{ clinic.name }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-small">Switch</button>
+      </form>
+      <form method="POST" action="{{ url_for('chat.new_chat_form') }}" class="new-chat">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small btn-block">Start a new chat</button>
+      </form>
+    </section>
+
+    <section class="card side-card">
+      <span class="eyebrow">QUICK QUESTIONS</span>
+      <div class="quick-prompts" aria-label="Quick questions">
+        {% for prompt in ("Find a cardiologist", "Show my upcoming appointments", "What are the clinic opening hours?", "What is the cancellation policy?",
+                          "عايز دكتور قلب", "إيه مواعيدي الجاية؟", "مواعيد العيادة إيه؟", "سياسة الإلغاء إيه؟") %}
+        <form method="POST" action="{{ url_for('chat.ask_form') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="prompt-chip" type="submit" name="text" value="{{ prompt }}" dir="auto">{{ prompt }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card side-card">
+      <span class="eyebrow">VOICE · صوت</span>
+      <p class="muted small">Use <strong>Mic</strong> to dictate a question, <strong>Listen</strong> on any reply, or start a hands-free voice call.</p>
+      <div class="voice-call-panel" id="voice-call-panel" data-session-id="{{ chat_session_id }}">
+        <div><span class="call-indicator" id="call-indicator"></span><strong id="call-status">Voice call is off</strong></div>
+        <button type="button" class="btn btn-small" id="start-call">Start Voice Call / بدء مكالمة صوتية</button>
+        <button type="button" class="btn btn-small btn-danger" id="end-call" disabled>End Call</button>
+        <audio id="call-audio" preload="none"></audio>
+      </div>
+    </section>
+
+    <section class="card side-card support-card {% if show_handoff %}support-card-alert{% endif %}" id="support">
+      <span class="eyebrow">HUMAN SUPPORT</span>
+      <h2 class="card-title">Talk to Clinic Admin</h2>
+      {% if show_handoff %}<p class="small alert-text">No approved source was found for your last question. Send it to the clinic team.</p>{% endif %}
+      <dl class="contact-list">
+        <dt>Phone</dt><dd><a href="tel:{{ clinic_contact.phone if clinic_contact and clinic_contact.phone else '+20227354890' }}">{{ clinic_contact.phone if clinic_contact and clinic_contact.phone else "+20 2 2735 4890" }}</a></dd>
+        <dt>Hotline</dt><dd><a href="tel:{{ clinic_contact.hotline if clinic_contact and clinic_contact.hotline else '19842' }}">{{ clinic_contact.hotline if clinic_contact and clinic_contact.hotline else "19842" }}</a></dd>
+        <dt>Email</dt><dd><a href="mailto:{{ clinic_contact.email if clinic_contact and clinic_contact.email else 'care@cliniccare.test' }}">{{ clinic_contact.email if clinic_contact and clinic_contact.email else "care@cliniccare.test" }}</a></dd>
+      </dl>
+      <form method="POST" action="{{ url_for('chat.handoff_form') }}" id="support-form" class="support-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="label" for="support-body">Message the clinic admin</label>
+        <textarea id="support-body" name="body" rows="3" maxlength="4000" required dir="auto" placeholder="Write your message"></textarea>
+        <button type="submit" class="btn btn-primary btn-block">Send to Clinic Admin</button>
+      </form>
+    </section>
+  </aside>
+
+  <section class="card workspace-main chat-card assistant-stage" id="assistant">
+    <header class="assistant-stage-header">
+      <div><strong>Conversation · محادثة</strong><p class="muted small">Ask about doctors, slots, policies or your bookings.</p></div>
+      <span class="pill pill-success">{{ assistant_engine }}</span>
+    </header>
+    <ol class="chat-feed" aria-live="polite">
+      {% for message in messages %}
+      <li class="bubble {{ 'bubble-user' if message.sender == 'PATIENT' else 'bubble-assistant' }} kind-{{ message.kind|lower }}" {% if loop.last %}id="latest"{% endif %}>
+        <span class="bubble-meta">{{ "You" if message.sender == 'PATIENT' else "Assistant" }}
+          {% if message.kind == 'REFUSAL' %}<span class="pill pill-danger">Not available</span>{% elif message.kind == 'ABSTAINED' %}<span class="pill pill-warning">No approved source</span>{% elif message.kind == 'DATA' and message.sender == 'ASSISTANT' %}<span class="pill pill-info">Your data</span>{% endif %}
+        </span>
+        <p dir="auto">{{ message.content }}</p>
+        {% if message.citations %}<div class="sources">Sources:{% for citation in message.citations %} <span class="chip" dir="auto">{{ citation.source_ref if citation.source_ref else citation.label }}</span>{% endfor %}</div>{% endif %}
+        {% if message.tool_payload.suggested_specialty %}
+        <form method="POST" action="{{ url_for('chat.ask_form') }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="prompt-chip" type="submit" name="text" value="Find a {{ message.tool_payload.suggested_specialty }} doctor">Find a {{ message.tool_payload.suggested_specialty }} doctor</button>
+        </form>
+        {% endif %}
+        {% if message.tool_payload.slot_cards %}
+        <div class="slot-grid">
+          {% for slot in message.tool_payload.slot_cards %}
+          <article class="slot-card">
+            <strong dir="auto">{{ slot.doctor_name }}</strong>
+            <span class="muted small" dir="auto">{{ slot.specialty }} · {{ slot.clinic_name }}</span>
+            <span class="small">{{ slot.starts_at }} <span class="muted">{{ slot.timezone }}</span></span>
+            {% if has_endpoint('booking.booking_page') %}<a class="btn btn-small btn-primary" href="{{ url_for('booking.booking_page', slot_id=slot.slot_id) }}">Book Now</a>{% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if message.tool_payload.booking_card %}
+        <div class="result-card"><span class="pill pill-success">Booked</span><strong dir="auto">{{ message.tool_payload.booking_card.doctor_name }}</strong><span dir="auto">{{ message.tool_payload.booking_card.starts_at }} · {{ message.tool_payload.booking_card.clinic_name }}</span></div>
+        {% endif %}
+        {% if message.tool_payload.appointment_cards %}
+        <div class="slot-grid">
+          {% for appointment in message.tool_payload.appointment_cards %}
+          <article class="slot-card"><span class="pill pill-success">{{ appointment.status }}</span><strong dir="auto">{{ appointment.doctor_name }}</strong><span class="muted small" dir="auto">{{ appointment.specialty }} · {{ appointment.clinic_name }}</span><span class="small">{{ appointment.starts_at }} · {{ appointment.timezone }}</span></article>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if message.tool_payload.support_contact %}
+        <div class="result-card"><span class="pill pill-info">Sent to clinic admin</span><span class="small">Phone {{ message.tool_payload.support_contact.phone or "—" }} · {{ message.tool_payload.support_contact.email or "" }}</span></div>
+        {% endif %}
+        {% if message.sender == 'ASSISTANT' %}<button type="button" class="btn btn-small listen voice-button" data-listen="{{ message.content }}">Listen</button>{% endif %}
+      </li>
+      {% else %}
+      <li class="empty">Ask about opening hours, booking steps, cancellation rules, insurance, or your own appointments.<br><span dir="rtl">اسأل عن مواعيد العيادة، الحجز، الإلغاء، أو مواعيدك.</span></li>
+      {% endfor %}
+    </ol>
+
+    {% if support_thread and support_thread.messages %}
+    <section class="admin-replies" id="support-thread">
+      <div class="card-header"><strong>Clinic admin conversation</strong><span class="pill {{ 'pill-warning' if support_thread.status.value == 'OPEN' else 'pill-success' }}">{{ support_thread.status.value.title() }}</span></div>
+      {% if support_thread.question_context %}<p class="support-context" dir="auto"><span class="muted small">Unanswered AI question</span><br>{{ support_thread.question_context }}</p>{% endif %}
+      <ol class="chat-feed compact">
+        {% for message in support_thread.messages %}
+        <li class="bubble {{ 'bubble-admin' if message.sender_role.value == 'CLINIC_ADMIN' else 'bubble-user' }}">
+          <span class="bubble-meta">{{ "Clinic admin" if message.sender_role.value == "CLINIC_ADMIN" else "You" }} · <time>{{ message.created_at.strftime('%d %b · %H:%M') }}</time></span>
+          <p dir="auto">{{ message.body }}</p>
+        </li>
+        {% endfor %}
+      </ol>
+      <a class="btn btn-small" href="{{ url_for('chat.assistant_page') }}#support-thread">Refresh replies</a>
+    </section>
+    {% endif %}
+
+    <form method="POST" action="{{ url_for('chat.ask_form') }}" class="composer">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="question" class="visually-hidden">Message</label>
+      <textarea id="question" name="text" rows="2" maxlength="2000" dir="auto" placeholder="Type your question… / اكتب سؤالك…" required></textarea>
+      <button type="button" class="btn voice-button mic-button" id="mic" aria-label="Start voice input">Mic</button>
+      <button type="submit" class="btn btn-primary">Send</button>
+    </form>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+  <script>
+    const question = document.getElementById("question"), mic = document.getElementById("mic");
+    const fetchHeaders = {"X-Requested-With": "fetch"};
+    let recorder = null;
+    function browserListen() {
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Recognition) { question.placeholder = "Voice input is not available in this browser."; return; }
+      const recognition = new Recognition();
+      recognition.lang = /[؀-ۿ]/.test(question.value) ? "ar-EG" : "en-US";
+      recognition.onresult = (event) => { question.value = event.results[0][0].transcript; };
+      recognition.start();
+    }
+    mic.onclick = async () => {
+      if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({audio: true}), chunks = [];
+        recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (event) => chunks.push(event.data);
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((track) => track.stop()); mic.textContent = "Mic";
+          const body = new FormData(); body.append("audio", new Blob(chunks, {type: recorder.mimeType}), "question.webm");
+          const response = await fetch("/api/v1/chat/stt", {method: "POST", headers: fetchHeaders, body: body});
+          if (response.ok) { question.value = (await response.json()).text; } else { browserListen(); }
+        };
+        recorder.start(); mic.textContent = "Stop";
+      } catch (error) { browserListen(); }
+    };
+    document.querySelectorAll("[data-listen]").forEach((button) => button.onclick = async () => {
+      const text = button.dataset.listen;
+      const response = await fetch("/api/v1/chat/tts", {method: "POST", headers: {...fetchHeaders, "Content-Type": "application/json"}, body: JSON.stringify({text: text})});
+      if (response.ok) { new Audio(URL.createObjectURL(await response.blob())).play(); return; }
+      const utterance = new SpeechSynthesisUtterance(text); utterance.lang = /[؀-ۿ]/.test(text) ? "ar-EG" : "en-US"; speechSynthesis.speak(utterance);
+    });
+  </script>
+  <script>
+    const callPanel = document.getElementById("voice-call-panel");
+    const callStart = document.getElementById("start-call"), callEnd = document.getElementById("end-call");
+    const callStatus = document.getElementById("call-status"), callAudio = document.getElementById("call-audio");
+    let callActive = false, callStream = null, callRecorder = null, callContext = null, callAnalyser = null;
+    let callFrame = 0, callChunks = [], lastVoiceAt = 0, detectedVoice = false;
+    function setCallStatus(value) {
+      callStatus.textContent = value;
+      callPanel.dataset.state = value.toLowerCase();
+    }
+    function stopCall() {
+      callActive = false;
+      cancelAnimationFrame(callFrame);
+      if (callRecorder && callRecorder.state === "recording") callRecorder.stop();
+      if (callStream) callStream.getTracks().forEach((track) => track.stop());
+      if (callContext) callContext.close();
+      callAudio.pause();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      callStream = null; callContext = null; callAnalyser = null;
+      callStart.disabled = false; callEnd.disabled = true;
+      setCallStatus("Voice call is off");
+    }
+    function monitorSilence() {
+      if (!callActive || !callAnalyser || !callRecorder || callRecorder.state !== "recording") return;
+      const samples = new Uint8Array(callAnalyser.fftSize);
+      callAnalyser.getByteTimeDomainData(samples);
+      let energy = 0;
+      for (const sample of samples) { const value = (sample - 128) / 128; energy += value * value; }
+      const loud = Math.sqrt(energy / samples.length) > 0.025;
+      if (loud) { detectedVoice = true; lastVoiceAt = Date.now(); }
+      if (!detectedVoice && Date.now() - lastVoiceAt >= 15000) { callRecorder.stop(); return; }
+      if (detectedVoice && Date.now() - lastVoiceAt >= 1500) {
+        callRecorder.stop();
+        return;
+      }
+      callFrame = requestAnimationFrame(monitorSilence);
+    }
+    async function listenForTurn() {
+      if (!callActive || !callStream) return;
+      callChunks = []; detectedVoice = false; lastVoiceAt = Date.now();
+      callRecorder = new MediaRecorder(callStream);
+      callRecorder.ondataavailable = (event) => { if (event.data.size) callChunks.push(event.data); };
+      callRecorder.onstop = processTurn;
+      callRecorder.start(250);
+      setCallStatus("Listening...");
+      monitorSilence();
+    }
+    async function processTurn() {
+      cancelAnimationFrame(callFrame);
+      if (!callActive) return;
+      if (!detectedVoice || !callChunks.length) { await listenForTurn(); return; }
+      setCallStatus("Processing...");
+      try {
+        const audio = new FormData();
+        audio.append("audio", new Blob(callChunks, {type: callRecorder.mimeType || "audio/webm"}), "voice-turn.webm");
+        const transcription = await fetch("/api/v1/speech/transcribe", {
+          method: "POST", headers: fetchHeaders, body: audio
+        });
+        if (!transcription.ok) throw new Error("Transcription is unavailable.");
+        const spoken = (await transcription.json()).text;
+        if (!spoken) { await listenForTurn(); return; }
+        question.value = spoken;
+        const replyResponse = await fetch("/api/v1/chat/messages", {
+          method: "POST",
+          headers: {...fetchHeaders, "Content-Type": "application/json"},
+          body: JSON.stringify({session_id: Number(callPanel.dataset.sessionId), text: spoken})
+        });
+        if (!replyResponse.ok) throw new Error("The assistant could not answer.");
+        const reply = (await replyResponse.json()).reply.answer;
+        setCallStatus("Speaking...");
+        const audioResponse = await fetch("/api/v1/chat/tts", {
+          method: "POST", headers: {...fetchHeaders, "Content-Type": "application/json"},
+          body: JSON.stringify({text: reply})
+        });
+        if (audioResponse.ok) {
+          callAudio.src = URL.createObjectURL(await audioResponse.blob());
+          await callAudio.play();
+          await new Promise((resolve) => { callAudio.onended = resolve; });
+        } else if ("speechSynthesis" in window) {
+          await new Promise((resolve) => {
+            const utterance = new SpeechSynthesisUtterance(reply);
+            utterance.lang = /[؀-ۿ]/.test(reply) ? "ar-EG" : "en-US";
+            utterance.onend = resolve; utterance.onerror = resolve;
+            speechSynthesis.speak(utterance);
+          });
+        } else { throw new Error("Speech playback is unavailable."); }
+      } catch (error) {
+        setCallStatus(error.message);
+        window.setTimeout(() => { if (callActive) listenForTurn(); }, 1200);
+        return;
+      }
+      if (callActive) listenForTurn();
+    }
+    callStart.addEventListener("click", async () => {
+      try {
+        callStream = await navigator.mediaDevices.getUserMedia({audio: true});
+        callContext = new AudioContext();
+        await callContext.resume();
+        callAnalyser = callContext.createAnalyser();
+        callAnalyser.fftSize = 1024;
+        callContext.createMediaStreamSource(callStream).connect(callAnalyser);
+        callActive = true; callStart.disabled = true; callEnd.disabled = false;
+        await listenForTurn();
+      } catch (error) {
+        setCallStatus("Microphone access is unavailable.");
+        stopCall();
+      }
+    });
+    callEnd.addEventListener("click", stopCall);
+  </script>
+{% endblock %}
