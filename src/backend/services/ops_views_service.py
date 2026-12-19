@@ -6,25 +6,24 @@ of their own appointments; every other role gets 403.
 """
 import importlib.util
 
-from sqlalchemy import select
-
 from ..daos.appointment_dao import AppointmentDAO
 from ..daos.audit_event_dao import AuditEventDAO
 from ..daos.clinic_admin_dao import ClinicAdminDAO
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.notification_dao import NotificationDAO
+from ..daos.patient_dao import PatientDAO
 from ..daos.user_dao import UserDAO
-from ..models import Patient, Role
+from ..models import Role
 from ..models.base import to_local
 from ..models.exceptions import ForbiddenException
 from .schedule_service import ScheduleService
 
-DISPATCHER_MODULE = "backend.services.notification_dispatcher"
+DISPATCHER_MODULE = "backend.services.jobs"  # NotificationDispatchJob (UC-37)
 BACKGROUND_REQUEST_ID = "background-job"
 
 
 def dispatcher_configured():
-    """True only when the (Phase 4 bonus) dispatcher module exists in this workspace."""
+    """True when the notification dispatch job (services/jobs.py) is installed."""
     try:
         return importlib.util.find_spec(DISPATCHER_MODULE) is not None
     except (ImportError, ValueError):
@@ -61,9 +60,7 @@ class OpsViewsService:
         ids = {admin.user_id for admin in self._admins.find_by_clinic(value)}
         ids |= {doctor.user_id for doctor in self._doctors.find_by_clinic(value)}
         patient_ids = self._appointments.patient_ids_for_clinic(value)
-        if patient_ids:
-            ids |= set(self._database.session.execute(
-                select(Patient.user_id).where(Patient.patient_id.in_(sorted(patient_ids)))).scalars())
+        ids |= PatientDAO(self._database).user_ids_for(patient_ids)
         return ids
 
     # ---------- audit trail ----------
