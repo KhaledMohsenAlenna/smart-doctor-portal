@@ -15,13 +15,13 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, request
 
-from ..adapters import provider_health
-from ..adapters.speech_client import BROWSER_ENGINES, STT_ENGINES, TTS_ENGINES, build_stt, build_tts
-from ..middleware.auth import login_required
-from ..models.exceptions import BadRequestException, SpeechUnavailableException, ValidationException
-from .responses import json_body, json_ok
+from ...adapters import provider_health
+from ...adapters.speech_client import BROWSER_ENGINES, STT_ENGINES, TTS_ENGINES, build_stt, build_tts
+from ...middleware.auth import login_required
+from ...models.exceptions import BadRequestException, SpeechUnavailableException, ValidationException
+from ..common.responses import json_body, json_ok
 
-JS_ROOT = Path(__file__).resolve().parents[2] / "frontend" / "js"
+JS_ROOT = Path(__file__).resolve().parents[3] / "frontend" / "js"
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MAX_SPEAK_CHARS = 1500
 AUDIO_TYPES = ("audio/", "video/webm")  # Chrome's MediaRecorder may label webm audio as video/webm

@@ -1,7 +1,7 @@
 """Helpers shared by the controllers: JSON success body, request body, service access."""
 from flask import current_app, g, jsonify, request
 
-from ..models.exceptions import BadRequestException
+from ...models.exceptions import BadRequestException
 
 
 def json_ok(data, status=200):

@@ -5,13 +5,13 @@ the services. Writes go through the confirmation gate.
 """
 from flask import Blueprint, current_app, render_template, request, url_for, session
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.admin_copilot_service import AdminCopilotService
-from ..services.admin_ops_service import AdminOpsService
-from ..services.doctor_directory_service import DoctorDirectoryService
-from .phase5_support import confirm_then_apply, register_status_pages
-from .responses import database
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.admin_copilot_service import AdminCopilotService
+from ...services.admin_ops_service import AdminOpsService
+from ...services.doctor_directory_service import DoctorDirectoryService
+from ..common.phase5_support import confirm_then_apply, register_status_pages
+from ..common.responses import database
 
 admin_ops_bp = Blueprint("admin_ops", __name__, url_prefix="/admin")
 register_status_pages(admin_ops_bp)

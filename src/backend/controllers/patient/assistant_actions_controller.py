@@ -18,16 +18,15 @@ POST /assistant/actions/doctor/<doctor_id>/specialty         admin     (form: sp
 """
 from flask import Blueprint, current_app, request, url_for
 
-from ..daos.appointment_dao import AppointmentDAO
-from ..i18n import current_language
-from ..middleware.auth import require_actor, role_required
-from ..models import Role, User, utcnow
-from ..models.exceptions import ConflictException, NotFoundException, ValidationException
-from ..services import arabic_display as ar
-from ..services.booking_service import BookingService
-from ..services.doctor_directory_service import DoctorDirectoryService
-from .phase5_support import confirm_then_apply, register_status_pages
-from .responses import database
+from ...i18n import current_language
+from ...middleware.auth import require_actor, role_required
+from ...models import Role, User, utcnow
+from ...models.exceptions import ConflictException, NotFoundException, ValidationException
+from ...services import arabic_display as ar
+from ...services.booking_service import BookingService
+from ...services.doctor_directory_service import DoctorDirectoryService
+from ..common.phase5_support import confirm_then_apply, register_status_pages
+from ..common.responses import database
 
 assistant_actions_bp = Blueprint("assistant_actions", __name__, url_prefix="/assistant/actions")
 register_status_pages(assistant_actions_bp)
@@ -220,7 +219,7 @@ def change_doctor_specialty(doctor_id):
         specialty = next((item for item in directory.list_specialties() if item.specialty_id == specialty_id), None)
         if specialty is None:
             raise ValidationException("The selected specialty does not exist.")
-        future = len(AppointmentDAO(database()).find_booked_for_doctor_after(doctor_id, utcnow()))
+        future = directory.upcoming_booked_count(doctor_id)
         warnings = ["Patients will find the doctor under the new specialty."]
         if future:
             warnings.insert(0, f"{future} upcoming booked appointment(s) keep their time; tell those patients.")

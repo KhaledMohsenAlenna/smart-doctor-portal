@@ -1,9 +1,10 @@
 import importlib
 import logging
 import os
-import pkgutil
 import re
 import uuid
+
+import click
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from flask import (Blueprint, Flask, flash, g, jsonify, redirect, render_templat
 from werkzeug.exceptions import HTTPException
 
 from .adapters import provider_health
+from .adapters.tls import ensure_trusted_certificates
 from .daos.database import Database
 from .i18n import LANGUAGES, SESSION_LANGUAGE, current_language, text_direction, translate
 from .middleware.auth import csrf_token, current_actor, verify_csrf
@@ -36,14 +38,19 @@ ROLE_HOME_ENDPOINTS = {
 }
 NAVIGATION = {
     Role.PATIENT: (("chat.dashboard", "My dashboard"), ("booking.doctor_search", "Find a doctor"),
-                   ("booking.my_appointments", "My appointments"), ("support.contact_page", "Contact admin")),
-    Role.DOCTOR: (("doctor.workspace", "My workspace"), ("doctor_copilot.page", "AI copilot"),
+                   ("booking.my_appointments", "My appointments"), ("account.my_notifications", "Notifications"),
+                   ("account.records", "Records"), ("account.profile", "Profile"),
+                   ("support.contact_page", "Contact admin")),
+    Role.DOCTOR: (("doctor.workspace", "My workspace"), ("availability.time_off", "Time off"),
+                  ("account.records", "Records"), ("doctor_copilot.page", "AI copilot"),
                   ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
-                  ("support.contact_page", "Contact admin")),
+                  ("account.profile", "Profile"), ("support.contact_page", "Contact admin")),
     Role.CLINIC_ADMIN: (("knowledge_admin.admin_page", "Knowledge base"), ("clinic_admin.setup", "Clinics & doctors"),
+                        ("management.users", "Users"), ("management.policy", "Policy"),
+                        ("management.exceptions", "Exceptions"), ("management.reports", "Reports"),
                         ("admin_ops.ops_page", "Operations"), ("admin_ops.copilot_page", "AI copilot"),
                         ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
-                        ("support.contact_page", "Contact admin")),
+                        ("account.profile", "Profile"), ("support.contact_page", "Contact admin")),
 }
 ANONYMOUS_NAVIGATION = (("booking.doctor_search", "Find a doctor"),)
 
@@ -84,12 +91,20 @@ class Config:
             "DEFAULT_CLINIC_ID": int(_env("DEFAULT_CLINIC_ID", 1)),
             "SHOW_DEMO_CREDENTIALS": _env_bool("SHOW_DEMO_CREDENTIALS", cls.SHOW_DEMO_CREDENTIALS),
             "SEED_DEFAULT_PASSWORD": _env("SEED_DEFAULT_PASSWORD", "ClinicCare2026"),
+            # Outgoing e-mail (adapters/messaging.py). Empty SMTP_HOST = dev outbox (log + in-memory, links shown).
+            "SMTP_HOST": _env("SMTP_HOST"),
+            "SMTP_PORT": int(_env("SMTP_PORT", 587)),
+            "SMTP_USERNAME": _env("SMTP_USERNAME"),
+            "SMTP_PASSWORD": _env("SMTP_PASSWORD"),
+            "SMTP_FROM": _env("SMTP_FROM"),
+            "SMTP_USE_TLS": _env_bool("SMTP_USE_TLS", True),
             # Length of one bookable slot; the data dictionary has no column for it.
             "SLOT_MINUTES": int(_env("SLOT_MINUTES", 30)),
             # LLM: "groq", "openai", "gemini" or "none"; empty = first provider with a key. LLM_MODEL = primary's model.
             "LLM_PROVIDER": _env("LLM_PROVIDER"),
             "LLM_FALLBACK_PROVIDER": _env("LLM_FALLBACK_PROVIDER"),
             "LLM_MODEL": _env("LLM_MODEL"),
+            "LLM_AUTO_FALLBACK": _env_bool("LLM_AUTO_FALLBACK", True),
             "GROQ_API_KEY": _env("GROQ_API_KEY"),
             "OPENAI_API_KEY": _env("OPENAI_API_KEY"),
             "OPENAI_MODEL": _env("OPENAI_MODEL"),
@@ -100,6 +115,7 @@ class Config:
             "EMBEDDING_MODEL": _env("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
             "RAG_TOP_K": int(_env("RAG_TOP_K", 5)),
             "RAG_MIN_SCORE": float(_env("RAG_MIN_SCORE", 0.14)),
+            "RAG_MIN_SCORE_DENSE": float(_env("RAG_MIN_SCORE_DENSE", 0.55)),  # threshold of semantic strategies
             "RAG_CHUNK_MAX_CHARS": int(_env("RAG_CHUNK_MAX_CHARS", 500)),
             "CHAT_RETENTION_HOURS": int(_env("CHAT_RETENTION_HOURS", 720)),
             # Speech (adapters/speech_client.py). No usable engine -> the browser's SpeechRecognition/speechSynthesis.
@@ -151,8 +167,9 @@ class ProductionConfig(Config):
         if not os.environ.get("SECRET_KEY"):
             raise RuntimeError("SECRET_KEY must be set in production.")
         values = super().load()
-        values["SESSION_COOKIE_SECURE"] = True
-        values["SHOW_DEMO_CREDENTIALS"] = False
+        # Secure cookies need HTTPS; SESSION_COOKIE_SECURE=false allows a plain-HTTP demo (e.g. docker on a LAN IP).
+        values["SESSION_COOKIE_SECURE"] = _env_bool("SESSION_COOKIE_SECURE", True)
+        values["SHOW_DEMO_CREDENTIALS"] = _env_bool("SHOW_DEMO_CREDENTIALS", False)
         return values
 
 
@@ -266,12 +283,12 @@ def _register_error_handlers(app):
 
 
 def _register_controller_blueprints(app):
-    package = importlib.import_module(f"{__package__}.controllers")
-    for module_info in pkgutil.iter_modules(package.__path__):
-        module = importlib.import_module(f"{package.__name__}.{module_info.name}")
-        for value in vars(module).values():
-            if isinstance(value, Blueprint) and value.name not in app.blueprints:
-                app.register_blueprint(value)
+    """Bonus 1A: one Blueprint per domain module, grouped in packages (controllers/auth, patient, doctor, ...)."""
+    from .controllers import discover_blueprints
+
+    for _, blueprint in discover_blueprints():
+        if blueprint.name not in app.blueprints:
+            app.register_blueprint(blueprint)
 
 
 def _welcome(app):
@@ -293,11 +310,18 @@ def system_status(app):
     stt, tts = build_stt(app.config), build_tts(app.config)
     return {
         "storage": "SQLite Dev" if app.extensions["database"].is_sqlite else "PostgreSQL pgvector",
-        "embedding": f"Hash-{EMBEDDING_DIMENSIONS}",
+        "embedding": _embedding_label(app.config, EMBEDDING_DIMENSIONS),
         "ai_chain": " → ".join([names.get(p, p) for p in providers] + ["Extractive"]),
         "stt_chain": " → ".join([names.get(p, p) for p in (stt.providers if stt else [])] + ["Browser"]),
         "tts_chain": " → ".join([names.get(p, p) for p in (tts.providers if tts else [])] + ["Browser"]),
     }
+
+
+def _embedding_label(config, dimensions):
+    from .adapters.embedding import build_embedder
+
+    embedder = build_embedder(config)
+    return f"{embedder.model} ({dimensions})" if embedder.semantic else f"Hash-{dimensions}"
 
 
 def session_display_name():
@@ -332,8 +356,24 @@ def _register_core_routes(app):
     def health():
         return jsonify({"status": "ok", "config": app.config["CONFIG_NAME"]})
 
+def _register_cli(app):
+    @app.cli.group("jobs")
+    def jobs_group():
+        """Background jobs (UC-37..41): notification dispatch, reminders, slot generation, expiry, retention."""
+
+    @jobs_group.command("run")
+    @click.argument("names", nargs=-1)
+    def run_command(names):
+        """Run the named jobs, or all of them: dispatch reminders expiry slots retention."""
+        from .services.jobs import run_jobs
+
+        for name, result in run_jobs(app.extensions["database"], app.config, list(names) or None).items():
+            click.echo(f"{name}: {result}")
+
+
 def create_app(config_name=None, overrides=None):
     load_environment()
+    ensure_trusted_certificates()
     app = Flask(
         __name__,
         template_folder=str(FRONTEND_ROOT / "views"),
@@ -353,4 +393,5 @@ def create_app(config_name=None, overrides=None):
     _register_error_handlers(app)
     _register_core_routes(app)
     _register_controller_blueprints(app)
+    _register_cli(app)
     return app

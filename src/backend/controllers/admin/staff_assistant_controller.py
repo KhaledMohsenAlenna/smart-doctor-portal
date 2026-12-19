@@ -7,12 +7,12 @@ POST /api/v1/assistant/query   JSON {"question"}: patients get the chat answer (
 """
 from flask import Blueprint, current_app, redirect, request, session, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.assistant_service import AssistantService
-from .chat_controller import decorate
-from .phase5_support import register_status_pages
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.assistant_service import AssistantService
+from ..patient.chat_controller import decorate
+from ..common.phase5_support import register_status_pages
+from ..common.responses import database, json_body, json_ok
 
 SESSION_TOOL_RESULT = "assistant_tool_result"
 HOME = {Role.DOCTOR: "doctor_copilot.page", Role.CLINIC_ADMIN: "admin_ops.copilot_page"}

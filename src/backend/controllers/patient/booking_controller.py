@@ -5,10 +5,10 @@ patient login. The patient is always taken from the session, never from the requ
 """
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.booking_service import BookingService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.booking_service import BookingService
+from ..common.responses import database, json_body, json_ok
 
 booking_bp = Blueprint("booking", __name__)
 booking_api_bp = Blueprint("booking_api", __name__, url_prefix="/api/v1")
