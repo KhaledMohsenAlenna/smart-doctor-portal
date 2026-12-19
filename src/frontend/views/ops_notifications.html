@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Notifications') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Notifications') }} · {{ t('Delivery status') }}</h1>
+    <p class="muted small">{{ 'Notifications of your own appointments.' if current_actor.is_doctor else "Notifications of your clinic's appointments." }} Newest first, at most 200.</p>
+  </div>
+</div>
+
+{% if not data.dispatcher_configured %}
+<div class="banner banner-warning" role="status"><strong>Dispatcher {{ t('Not configured') }}.</strong>
+  No notification sender is installed in this deployment, so queued notifications stay Pending and no retries run.</div>
+{% endif %}
+
+<div class="stats three">
+  <div class="card stat"><span class="muted small">Pending</span><strong>{{ data.counts.PENDING }}</strong></div>
+  <div class="card stat"><span class="muted small">Sent</span><strong>{{ data.counts.SENT }}</strong></div>
+  <div class="card stat"><span class="muted small">Failed</span><strong>{{ data.counts.FAILED }}</strong></div>
+</div>
+
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr><th>#</th><th>Type</th><th>Channel</th><th>Status</th><th>Attempts</th><th>Next retry</th><th>Appointment</th></tr></thead>
+    <tbody>
+    {% for n in data.rows %}
+      <tr><td>{{ n.notification_id }}</td><td>{{ n.type.replace('_', ' ').title() }}</td><td>{{ n.channel }}</td>
+        <td><span class="badge status-{{ n.status|lower }}">{{ n.status.title() }}</span></td>
+        <td>{{ n.attempts }} / {{ n.max_attempts }}</td><td class="small">{{ n.next_attempt_at or '—' }}</td>
+        <td class="small">#{{ n.appointment_id }} · {{ n.appointment_time }}</td></tr>
+    {% else %}
+      <tr><td colspan="7" class="empty">No notifications.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

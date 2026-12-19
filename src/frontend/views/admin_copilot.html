@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import review_button with context %}
+{% from "partials/assistant_tools.html" import staff_assistant with context %}
+{% from "partials/ai_status.html" import confidence_badge, greeting_bubble, scope_badges, storage_badges, voice_script with context %}
+{% block title %}{{ t('AI copilot') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Admin AI operations copilot') }}</h1>
+    <p class="muted small">{{ t("Drafts come only from your clinic's published documents. A person approves every reply before it is sent.") }}</p>
+  </div>
+  <div class="header-badges">{{ scope_badges(t('Your clinic')) }}{{ storage_badges() }}</div>
+</div>
+{{ greeting_bubble() }}
+{{ staff_assistant(assistant_result, "e.g. clinic KPIs · open tickets · add specialty Neurology · وقف دكتور أحمد") }}
+
+{% set escalations = queue|selectattr('escalate')|list %}
+{% set low_score = unanswered|rejectattr('best_score', 'none')|selectattr('best_score', 'lt', min_score)|list %}
+<section class="kpi-strip" aria-label="{{ t('RAG governance') }}">
+  <div class="kpi"><span class="kpi-label">{{ t('Open support requests') }}</span><strong>{{ queue|length }}</strong></div>
+  <div class="kpi {{ 'kpi-alert' if escalations }}"><span class="kpi-label">{{ t('Escalations') }}</span><strong>{{ escalations|length }}</strong></div>
+  <div class="kpi"><span class="kpi-label">{{ t('Unanswered questions') }}</span><strong>{{ unanswered|length }}</strong><span class="muted small">{{ low_score|length }} {{ t('below') }} {{ min_score }}</span></div>
+  <div class="kpi {{ 'kpi-alert' if flags }}"><span class="kpi-label">{{ t('Document flags') }}</span><strong>{{ flags|length }}</strong><span class="muted small">{{ t('stale or conflicting') }}</span></div>
+</section>
+
+{% if not handles_chats %}
+<div class="banner banner-info" role="note">Patients' assistant chats belong to the portal's default clinic, so your support queue and query log are empty.</div>
+{% endif %}
+
+<!-- Support queue -->
+<section class="card" aria-labelledby="queue-title">
+  <h2 class="card-title" id="queue-title">{{ t('Patient support queue') }}</h2>
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>#</th><th>{{ t('Request') }}</th><th>Triage</th><th>Draft reply</th><th class="actions">Action</th></tr></thead>
+    <tbody>
+    {% for item in queue|sort(attribute='escalate', reverse=True) %}
+      <tr>
+        <td>{{ item.handoff_id }} <div class="muted small">{{ item.status.title() }}</div></td>
+        <td><div class="badge-row">
+            {% if item.source == 'contact_form' %}<span class="badge badge-info">{{ t('Contact-admin form') }}</span>{% else %}<span class="badge badge-mode">{{ t('Assistant chat') }}</span>{% endif %}
+            {% if item.from_role %}<span class="badge badge-scope">{{ t(item.from_role.replace('_', ' ').title()) }}</span>{% endif %}
+          </div>
+          <div dir="auto" class="pre-line">{{ item.question or '(no question)' }}</div></td>
+        <td>{% if item.escalate %}<span class="badge badge-escalate">Escalate · {{ item.triage }}</span>{% else %}<span class="badge badge-info">{{ item.triage }}</span>{% endif %}</td>
+        <td class="small">
+          {% if item.escalate %}No AI draft for {{ item.triage }} requests. Staff must reply.
+          {% elif item.draft and item.draft.kind == 'answer' %}<div class="badge-row">{{ confidence_badge(item.draft.confidence) }}</div><div class="draft">{{ item.draft.text }}</div>
+            {% for s in item.draft.sources %}<span class="chip">{{ s }}</span> {% endfor %}
+          {% else %}{{ confidence_badge('unverified') }} <span class="muted">Not answered by the approved documents.</span>{% endif %}
+        </td>
+        <td class="actions">{{ review_button(url_for('admin_ops.support_reply', handoff_id=item.handoff_id), 'Review reply') }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">No open support requests.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="two-columns spaced">
+  <!-- Unanswered / low-score log -->
+  <section class="card" aria-labelledby="unanswered-title">
+    <h2 class="card-title" id="unanswered-title">{{ t('RAG governance') }}: unanswered questions</h2>
+    <p class="muted small">Questions the assistant could not answer. "Best score now" re-runs retrieval today; below {{ min_score }} means no document covers it.</p>
+    <table class="table">
+      <thead><tr><th>Question</th><th>Asked (UTC)</th><th>Best score now</th></tr></thead>
+      <tbody>
+      {% for q in unanswered %}
+        <tr><td>{{ q.question }}</td><td class="small">{{ q.asked_at }}</td>
+          <td>{% if q.best_score is none %}—{% else %}<span class="badge {{ 'badge-unverified' if q.best_score < min_score else 'badge-info' }}">{{ q.best_score }}</span>
+            <div class="muted small">{{ q.best_source }}</div>{% endif %}</td></tr>
+      {% else %}
+        <tr><td colspan="3" class="empty">No unanswered questions logged.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Document flags -->
+  <section class="card" aria-labelledby="flags-title">
+    <h2 class="card-title" id="flags-title">{{ t('RAG governance') }}: document flags</h2>
+    <p class="muted small">Stale = expired or published over 180 days ago. Possible conflicts are a similarity heuristic; check them by hand.
+      Edit documents in the <a href="{{ url_for('knowledge_admin.admin_page') }}">Knowledge base</a>.</p>
+    <table class="table">
+      <thead><tr><th>Document</th><th>Flag</th><th>Detail</th></tr></thead>
+      <tbody>
+      {% for f in flags %}
+        <tr><td>{{ f.document }}</td><td><span class="badge {{ 'badge-escalate' if f.flag == 'POSSIBLE_CONFLICT' else 'badge-unverified' }}">{{ f.flag.replace('_', ' ').title() }}</span></td><td class="small">{{ f.detail }}</td></tr>
+      {% else %}
+        <tr><td colspan="3" class="empty">No stale or conflicting documents found.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}{{ voice_script() }}{% endblock %}

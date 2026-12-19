@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "partials/ai_status.html" import voice_script with context %}
+{% block title %}{{ t('Contact admin') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Contact admin') }}</h1>
+    <p class="muted small">{{ t('Send a request to the clinic admins. It goes to their support queue, and their reply appears on this page.') }}</p>
+  </div>
+  <div class="badge-row">
+    <span class="badge badge-scope">{{ t('RBAC Scoped') }}</span>
+    <span class="badge badge-audit">{{ t('Audit Logged') }}</span>
+  </div>
+</div>
+
+{% if current_actor.role.value == 'CLINIC_ADMIN' and has_endpoint('admin_ops.copilot_page') %}
+<div class="banner banner-info" role="note">
+  {{ t('Admins answer requests in the AI operations copilot.') }}
+  <a href="{{ url_for('admin_ops.copilot_page') }}">{{ t('Open the support queue') }}</a>
+</div>
+{% endif %}
+<div class="banner banner-warning" role="note">{{ t('For a medical emergency call 123. Do not send symptoms or medical questions here.') }}</div>
+
+<div class="two-columns">
+  <section class="card" aria-labelledby="new-title">
+    <h2 class="card-title" id="new-title">{{ t('New request') }}</h2>
+    <form method="POST" action="{{ url_for('support.contact_submit') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="category">{{ t('Topic') }}</label>
+      <select id="category" name="category" required {% if errors.category %}aria-invalid="true" aria-describedby="category-error"{% endif %}>
+        <option value="">{{ t('Choose a topic') }}</option>
+        {% for value, label in categories.items() %}
+        <option value="{{ value }}" {% if form.category == value %}selected{% endif %}>{{ t(label) }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.category %}<span class="field-error" id="category-error">{{ t(errors.category) }}</span>{% endif %}
+
+      <label class="label" for="subject">{{ t('Subject') }}</label>
+      <input id="subject" name="subject" type="text" maxlength="{{ max_subject }}" required dir="auto"
+             value="{{ form.subject or '' }}" {% if errors.subject %}aria-invalid="true" aria-describedby="subject-error"{% endif %}>
+      {% if errors.subject %}<span class="field-error" id="subject-error">{{ t(errors.subject) }}</span>{% endif %}
+
+      <label class="label" for="message">{{ t('Message') }}</label>
+      <textarea id="message" name="message" rows="6" maxlength="{{ max_message }}" required dir="auto" data-dictate
+                {% if errors.message %}aria-invalid="true" aria-describedby="message-error"{% endif %}>{{ form.message or '' }}</textarea>
+      {% if errors.message %}<span class="field-error" id="message-error">{{ t(errors.message) }}</span>{% endif %}
+
+      <button type="submit" class="btn btn-primary spaced">{{ t('Send to the admins') }}</button>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="mine-title">
+    <h2 class="card-title" id="mine-title">{{ t('My requests') }}</h2>
+    {% for ticket in tickets %}
+    <article class="ticket">
+      <div class="badge-row">
+        <strong>#{{ ticket.ticket_id }}</strong>
+        <span class="badge badge-{{ 'verified' if ticket.status == 'RESOLVED' else 'info' }}">{{ t(ticket.status.title()) }}</span>
+        <span class="muted small">{{ t('Contact-admin form') if ticket.source == 'contact_form' else t('Assistant chat') }} · {{ ticket.created_at }}</span>
+      </div>
+      <p dir="auto" class="pre-line">{{ ticket.request }}</p>
+      {% for reply in ticket.replies %}
+      <div class="ticket-reply"><span class="muted small">{{ t('Staff reply') }} · {{ reply.at }}</span>
+        <p dir="auto" class="pre-line">{{ reply.text }}</p></div>
+      {% endfor %}
+    </article>
+    {% else %}
+    <p class="empty">{{ t('You have not sent any requests yet.') }}</p>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}{{ voice_script() }}{% endblock %}

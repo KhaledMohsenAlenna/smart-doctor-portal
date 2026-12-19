@@ -1,0 +1,98 @@
+from datetime import datetime, timedelta
+from typing import Optional
+
+from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from .base import Base, enum_column_type
+from .enums import AccountStatus, Role, TokenType
+from .exceptions import InvalidStateException
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[Role] = mapped_column(enum_column_type(Role), nullable=False)
+    status: Mapped[AccountStatus] = mapped_column(
+        enum_column_type(AccountStatus), nullable=False, default=AccountStatus.ACTIVE
+    )
+    failed_logins: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    MAX_FAILED_LOGINS = 5
+    LOCK_MINUTES = 15
+
+    @staticmethod
+    def hash_password(plain):
+        return generate_password_hash(plain)
+
+    @staticmethod
+    def normalize_email(email):
+        return (email or "").strip().lower()
+
+    def verify_password(self, plain):
+        if not plain or not self.password_hash:
+            return False
+        try:
+            return check_password_hash(self.password_hash, plain)
+        except (TypeError, ValueError):
+            return False
+
+    def register_failed_login(self, now):
+        self.failed_logins = (self.failed_logins or 0) + 1
+        if self.failed_logins >= self.MAX_FAILED_LOGINS:
+            self.locked_until = now + timedelta(minutes=self.LOCK_MINUTES)
+            self.failed_logins = 0
+
+    def register_successful_login(self):
+        self.failed_logins = 0
+        self.locked_until = None
+
+    def is_locked(self, now):
+        return self.locked_until is not None and self.locked_until > now
+
+    def is_active(self):
+        return self.status == AccountStatus.ACTIVE and self.deleted_at is None
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+
+    session_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    def is_expired(self, now):
+        return self.revoked_at is not None or self.expires_at <= now
+
+    def mark_used(self, now):
+        if self.revoked_at is not None:
+            raise InvalidStateException("Session is already revoked.")
+        self.revoked_at = now
+
+
+class AuthToken(Base):
+    __tablename__ = "auth_tokens"
+
+    token_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    type: Mapped[TokenType] = mapped_column(enum_column_type(TokenType), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+    def is_expired(self, now):
+        return self.used_at is not None or self.expires_at <= now
+
+    def mark_used(self, now):
+        if self.used_at is not None:
+            raise InvalidStateException("Token has already been used.")
+        self.used_at = now

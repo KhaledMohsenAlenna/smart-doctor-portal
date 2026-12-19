@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="auth-layout">
+  <section class="card narrow" aria-labelledby="login-title">
+    <h1 class="page-title" id="login-title">Log in</h1>
+    <p class="muted small">Patients, doctors and clinic staff use the same login.</p>
+    {% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+    <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="email">Email</label>
+      <input type="email" id="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
+      <label class="label" for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+      <button class="btn btn-primary btn-block" type="submit">Log in</button>
+    </form>
+    <p class="muted small center">New patient? <a href="{{ url_for('auth.register') }}">Create an account</a></p>
+  </section>
+
+  {% if show_demo_credentials %}
+  <aside class="card narrow demo-card" aria-labelledby="demo-title">
+    <h2 class="card-title" id="demo-title">Demo accounts</h2>
+    <p class="muted small">Seeded by <code>deployment/seed.py</code>. Password for all: <code>{{ demo_password }}</code></p>
+    <ul class="plain-list">
+      {% for label, address in demo_accounts %}
+      <li><span class="badge badge-info">{{ label }}</span> <code>{{ address }}</code></li>
+      {% endfor %}
+    </ul>
+  </aside>
+  {% endif %}
+</div>
+{% endblock %}

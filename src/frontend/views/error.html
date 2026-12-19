@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Something went wrong | ClinicCare</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="page narrow">
+    <div class="card center spaced">
+      <h1 class="page-title">Something went wrong</h1>
+      <p class="muted">Please try again. If it keeps happening, give this reference to the clinic: <code>{{ request_id }}</code></p>
+      <a class="btn btn-primary" href="/">Back to home</a>
+    </div>
+  </main>
+</body>
+</html>

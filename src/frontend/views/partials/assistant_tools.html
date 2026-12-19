@@ -1,0 +1,43 @@
+{#- Assistant answers with live database results and confirmation buttons.
+    action_buttons: each button is step 1 of the two-step gate (POST, no confirm_token): it opens a review page
+    and writes nothing. staff_assistant: the doctor/admin "Ask the assistant" card. -#}
+{% from "partials/confirm.html" import review_button with context %}
+
+{% macro action_buttons(actions) %}
+{% if actions %}
+<div class="tool-actions">
+  {% for action in actions %}{{ review_button(action.url, action.label, action.danger, action.fields) }}{% endfor %}
+</div>
+<p class="muted small">{{ t('Nothing changes until you confirm on the review page.') }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro staff_assistant(result, examples) %}
+<section class="card" id="assistant-tools" aria-labelledby="assistant-tools-title">
+  <div class="card-header">
+    <h2 class="card-title" id="assistant-tools-title">{{ t('Ask the assistant') }}</h2>
+    <div class="badge-row"><span class="badge badge-scope">{{ t('RBAC Scoped') }}</span><span class="badge badge-audit">{{ t('Audit Logged') }}</span></div>
+  </div>
+  <p class="muted small">{{ t('Reads live clinic data for your role. Changes open a review page first.') }}</p>
+  <form method="POST" action="{{ url_for('staff_assistant.staff_ask') }}" class="ask-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="staff-question" class="sr-only">{{ t('Your question') }}</label>
+    <input id="staff-question" name="question" maxlength="1000" required dir="auto" data-dictate
+           placeholder="{{ examples }}" value="{{ result.question if result else '' }}">
+    <button class="btn btn-primary" type="submit">{{ t('Ask') }}</button>
+  </form>
+  {% if result %}
+  <div class="message message-assistant spaced">
+    <div class="badge-row">
+      {% if result.kind == 'tool' %}<span class="badge badge-mode">{{ t('Live clinic data') }}</span>
+      {% elif result.kind == 'refusal' %}<span class="badge badge-escalate">{{ t('Safety reply') }}</span>
+      {% elif result.mode_label %}<span class="badge badge-mode">{{ result.mode_label }}</span>{% endif %}
+      {% if result.write %}<span class="badge badge-confirm">{{ t('Needs confirmation') }}</span>{% endif %}
+    </div>
+    <p dir="auto" class="pre-line">{{ result.text }}</p>
+    {% if result.sources %}<div class="sources">{{ t('Sources:') }} {% for s in result.sources %}<span class="chip">{{ s }}</span> {% endfor %}</div>{% endif %}
+    {{ action_buttons(result.actions) }}
+  </div>
+  {% endif %}
+</section>
+{% endmacro %}

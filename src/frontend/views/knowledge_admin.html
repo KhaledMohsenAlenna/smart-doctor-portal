@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "partials/ai_status.html" import confidence_badge, mode_badge, voice_script with context %}
+{% block title %}Knowledge base{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Knowledge base</h1>
+    <p class="muted small">The assistant answers patients only from published, not expired documents of your clinic.</p>
+  </div>
+</div>
+
+<div class="stats three">
+  <div class="card stat"><span class="muted small">Published</span><strong>{{ counts.PUBLISHED }}</strong></div>
+  <div class="card stat"><span class="muted small">Drafts</span><strong>{{ counts.DRAFT }}</strong></div>
+  <div class="card stat"><span class="muted small">Expired</span><strong>{{ counts.EXPIRED }}</strong></div>
+</div>
+
+<div class="two-columns wide-left">
+  <section class="card" aria-labelledby="docs-title">
+    <h2 class="card-title" id="docs-title">Documents</h2>
+    <table class="table">
+      <thead><tr><th>Title</th><th>Status</th><th>Parts</th><th class="actions">Actions</th></tr></thead>
+      <tbody>
+      {% for d in documents %}
+        <tr {% if editing and editing.document_id == d.document_id %}class="selected"{% endif %}>
+          <td>{{ d.title }} <span class="muted small">v{{ d.version }}</span>
+            {% if d.expires_at %}<div class="muted small">expires {{ d.expires_at }}</div>{% endif %}</td>
+          <td><span class="badge badge-{{ d.status|lower }}">{{ d.status.title() }}</span></td>
+          <td>{{ d.chunk_count }}</td>
+          <td class="actions">
+            {% if d.status == 'DRAFT' %}
+              <a class="btn btn-small" href="{{ url_for('knowledge_admin.admin_page', edit=d.document_id) }}">Edit</a>
+              <form method="POST" action="{{ url_for('knowledge_admin.publish', document_id=d.document_id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-small btn-primary" type="submit">Publish</button>
+              </form>
+              <form method="POST" action="{{ url_for('knowledge_admin.delete', document_id=d.document_id) }}" class="inline-form"
+                    onsubmit="return confirm('Delete this draft?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-small btn-danger" type="submit">Delete</button>
+              </form>
+            {% else %}
+              <form method="POST" action="{{ url_for('knowledge_admin.unpublish', document_id=d.document_id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-small" type="submit">Unpublish</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="empty">No documents yet. Add the clinic's policies and opening hours.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <div>
+    <section class="card" aria-labelledby="form-title">
+      {% if editing %}
+      <h2 class="card-title" id="form-title">Edit draft</h2>
+      <form method="POST" action="{{ url_for('knowledge_admin.update_document', document_id=editing.document_id) }}">
+      {% else %}
+      <h2 class="card-title" id="form-title">New document</h2>
+      <form method="POST" action="{{ url_for('knowledge_admin.create_document') }}">
+      {% endif %}
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="label" for="title">Title</label>
+        <input id="title" name="title" maxlength="200" required value="{{ editing.title if editing else '' }}">
+        <label class="label" for="content">Text</label>
+        <textarea id="content" name="content" rows="8" required placeholder="Separate topics with an empty line.">{{ editing.content if editing else '' }}</textarea>
+        <label class="label" for="expires_on">Expires on (optional)</label>
+        <input type="date" id="expires_on" name="expires_on" value="{{ editing.expires_at if editing and editing.expires_at else '' }}">
+        <div class="button-row">
+          {% if editing %}<a class="btn" href="{{ url_for('knowledge_admin.admin_page') }}">Cancel</a>{% endif %}
+          <button class="btn btn-primary" type="submit">Save draft</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card spaced" aria-labelledby="preview-title">
+      <h2 class="card-title" id="preview-title">Test the assistant</h2>
+      <form method="POST" action="{{ url_for('knowledge_admin.preview') }}" class="ask-row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input name="question" maxlength="1000" placeholder="Ask as a patient would" value="{{ question or '' }}" required data-dictate aria-label="Test question">
+        <button class="btn" type="submit">Ask</button>
+      </form>
+      {% if preview %}
+      <div class="message message-assistant spaced kind-{{ preview.kind }}">
+        <div class="badge-row"><span class="message-kind">{{ preview.kind }}</span>{{ confidence_badge(preview.confidence) }}{{ mode_badge(preview.mode_label) }}</div>
+        <p dir="auto">{{ preview.text }}</p>
+        {% if preview.admin_links %}<div class="button-row">{% for l in preview.admin_links %}<a class="btn btn-small" href="{{ l.url }}">{{ t(l.label) }}</a> {% endfor %}</div>{% endif %}
+        {% if preview.interpreted_as %}<p class="muted small">{{ t('Understood as:') }} {{ preview.interpreted_as }}</p>{% endif %}
+        {% if preview.sources %}<div class="sources">Sources: {% for s in preview.sources %}<span class="chip">{{ s }}</span> {% endfor %}</div>{% endif %}
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}{{ voice_script() }}{% endblock %}

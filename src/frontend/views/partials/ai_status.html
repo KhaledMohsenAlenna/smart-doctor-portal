@@ -1,0 +1,45 @@
+{# Shared status badges for the assistant workspaces. Import "with context" (uses t() and system_status()). #}
+{% macro scope_badges(scope_label=None) %}
+<div class="status-bar" role="note" aria-label="{{ t('Access and audit') }}">
+  <span class="badge badge-scope" title="{{ t('Only records you are allowed to see are shown; other roles get 403.') }}">{{ t('RBAC Scoped') }}{% if scope_label %} · {{ scope_label }}{% endif %}</span>
+  <span class="badge badge-audit" title="{{ t('Every confirmed change is written to the audit log.') }}">{{ t('Audit Logged') }}</span>
+  <span class="badge badge-confirm" title="{{ t('Changes open a review page first; nothing is saved until you confirm.') }}">{{ t('Confirmation Required') }}</span>
+</div>
+{% endmacro %}
+
+{% macro storage_badges() %}
+{% set s = system_status() %}
+<div class="status-bar" role="note" aria-label="{{ t('System status') }}">
+  <span class="badge badge-storage">{{ s.storage }}</span>
+  <span class="badge badge-storage">{{ s.embedding }}</span>
+  <span class="badge badge-mode" title="{{ t('Answer providers, tried in order') }}">AI: {{ s.ai_chain }}</span>
+</div>
+{% endmacro %}
+
+{% macro voice_badges() %}
+{% set s = system_status() %}
+<span class="badge badge-muted" title="{{ t('Speech-to-text engines, tried in order') }}">STT: {{ s.stt_chain }}</span>
+<span class="badge badge-muted" title="{{ t('Text-to-speech engines, tried in order') }}">TTS: {{ s.tts_chain }}</span>
+{% endmacro %}
+
+{% macro confidence_badge(confidence) %}
+{% if confidence == 'verified' %}<span class="badge badge-verified">{{ t('Cited source') }}</span>
+{% elif confidence == 'low' %}<span class="badge badge-low">{{ t('Low confidence · please check') }}</span>
+{% elif confidence == 'unverified' %}<span class="badge badge-unverified">{{ t('Unverified source') }}</span>{% endif %}
+{% endmacro %}
+
+{% macro mode_badge(label) %}{% if label %}<span class="badge badge-mode">{{ label }}</span>{% endif %}{% endmacro %}
+
+{% macro voice_script() %}<script src="{{ url_for('voice_assets.static', filename='voice.js') }}" defer></script>{% endmacro %}
+
+{# Personal welcome: shown once per visit (voice.js keeps a sessionStorage flag per user and role). #}
+{% macro greeting_bubble() %}
+{% set w = welcome() %}
+{% if w %}
+<div class="greeting-bubble" data-greeting-key="{{ w.key }}" data-greeting-text="{{ w.text }}" lang="{{ ui_lang }}">
+  <p class="greeting-text">{{ w.text }}</p>
+  <button type="button" class="btn btn-small greeting-play" data-greeting-play hidden>{{ t('Play greeting') }}</button>
+  <span class="small muted" data-greeting-note aria-live="polite"></span>
+</div>
+{% endif %}
+{% endmacro %}

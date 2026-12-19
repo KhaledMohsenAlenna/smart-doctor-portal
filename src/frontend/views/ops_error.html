@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Access denied' if status == 403 else 'Not found' }}{% endblock %}
+{% block content %}
+<div class="card narrow center spaced">
+  <h1 class="page-title">{{ 'Access denied' if status == 403 else 'Not found' }} ({{ status }})</h1>
+  <p class="muted">{{ message }}</p>
+  <a class="btn btn-primary" href="/">Back to home</a>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import confirm_form with context %}
+{% from "partials/ai_status.html" import voice_script with context %}
+{% block title %}{{ t('Confirm action') }}{% endblock %}
+{% block content %}
+<section class="card confirm-card" aria-labelledby="confirm-title">
+  <h1 class="card-title" id="confirm-title">{{ t('Confirm action') }}: {{ preview.title }}</h1>
+  <p class="muted small">Nothing has been changed yet. Review the details, then confirm. This review expires after 10 minutes.</p>
+  <ul>
+    {% for line in preview.summary %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+  {% for warning in preview.warnings %}
+  <div class="banner banner-warning" role="note">{{ warning }}</div>
+  {% endfor %}
+  {{ confirm_form(preview, submit_url, back_url, token, reply_field, password_field) }}
+</section>
+{% endblock %}
+{% block scripts %}{% if reply_field %}{{ voice_script() }}{% endif %}{% endblock %}

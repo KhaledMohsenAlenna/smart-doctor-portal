@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}My appointments{% endblock %}
+{% macro appointment_row(a) %}
+<div class="appointment-row">
+  <div class="date-box"><strong>{{ a.day }}</strong><span>{{ a.month }}</span></div>
+  <div>
+    <strong>{{ a.doctor }}</strong> <span class="badge status-{{ a.status|lower }}">{{ a.status.replace('_', '-').title() }}</span>
+    <div class="muted small">{{ a.specialty }} · {{ a.clinic }} · {{ a.label }}</div>
+  </div>
+  <div class="actions">
+    {% if a.can_reschedule %}
+    <a class="btn btn-small" href="{{ url_for('booking.reschedule_page', appointment_id=a.appointment_id) }}">Reschedule</a>
+    {% endif %}
+    {% if a.can_cancel %}
+    <form method="POST" action="{{ url_for('booking.cancel', appointment_id=a.appointment_id) }}" class="inline-form"
+          onsubmit="return confirm('Cancel this appointment?')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-small btn-danger" type="submit">Cancel</button>
+    </form>
+    {% elif a.upcoming %}
+    <span class="muted small">Less than {{ a.cancel_window_hours }} h left: call the clinic to change it</span>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">My appointments</h1>
+  <a class="btn btn-primary" href="{{ url_for('booking.doctor_search') }}">Book a new appointment</a>
+</div>
+<section class="card" aria-labelledby="upcoming-title">
+  <h2 class="card-title" id="upcoming-title">Upcoming</h2>
+  {% for a in data.upcoming %}{{ appointment_row(a) }}{% else %}<p class="empty">No upcoming appointments.</p>{% endfor %}
+</section>
+<section class="card spaced" aria-labelledby="past-title">
+  <h2 class="card-title" id="past-title">Past and cancelled</h2>
+  {% for a in data.past %}{{ appointment_row(a) }}{% else %}<p class="empty">Nothing here yet.</p>{% endfor %}
+</section>
+{% endblock %}
