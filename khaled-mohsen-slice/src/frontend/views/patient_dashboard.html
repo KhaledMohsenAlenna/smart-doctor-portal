@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}My dashboard{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Hello, {{ display_name }}</h1>
+  <a class="btn btn-primary" href="{{ url_for('booking.doctor_search') }}">Book an appointment</a>
+</div>
+
+<div class="two-columns">
+  <section class="card" aria-labelledby="next-title">
+    <div class="card-header">
+      <h2 class="card-title" id="next-title">Upcoming appointments</h2>
+      <a class="small" href="{{ url_for('booking.my_appointments') }}">All</a>
+    </div>
+    {% for a in appointments[:4] %}
+    <div class="appointment-row">
+      <div class="date-box"><strong>{{ a.day }}</strong><span>{{ a.month }}</span></div>
+      <div><strong>{{ a.doctor }}</strong><div class="muted small">{{ a.specialty }} · {{ a.time }}</div></div>
+      <span class="badge status-booked">Booked</span>
+    </div>
+    {% else %}
+    <p class="empty">No upcoming appointments.</p>
+    {% endfor %}
+  </section>
+
+  <section class="card" id="assistant" aria-labelledby="assistant-title">
+    <div class="card-header">
+      <h2 class="card-title" id="assistant-title">Clinic assistant</h2>
+      {% if chat.messages %}
+      <form method="POST" action="{{ url_for('chat.new_conversation') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-small" type="submit">New conversation</button>
+      </form>
+      {% endif %}
+    </div>
+    <p class="muted small">Answers come only from the clinic's approved information. It does not give medical advice.</p>
+
+    <ol class="chat-log" aria-live="polite">
+      {% for m in chat.messages %}
+      {% if m.sender == 'PATIENT' %}
+      <li class="message message-user"><p>{{ m.text }}</p></li>
+      {% else %}
+      <li class="message message-assistant {% if m.kind == 'notice' %}kind-abstained{% endif %}">
+        <p>{{ m.text }}</p>
+        {% if m.sources %}<div class="sources">Sources: {% for s in m.sources %}<span class="chip">{{ s }}</span> {% endfor %}</div>{% endif %}
+      </li>
+      {% endif %}
+      {% else %}
+      <li class="muted small">Ask about booking, cancelling, opening hours, location or insurance.</li>
+      {% endfor %}
+    </ol>
+
+    {% if chat.status == 'HANDOFF' %}
+    <div class="handoff"><p>A clinic staff member has your request.</p></div>
+    {% endif %}
+
+    {% if not chat.messages %}
+    <div class="suggestions">
+      {% for q in suggestions %}
+      <form method="POST" action="{{ url_for('chat.ask') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="question" value="{{ q }}">
+        <button class="chip-button" type="submit">{{ q }}</button>
+      </form>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <form method="POST" action="{{ url_for('chat.ask') }}" class="ask-row spaced">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="question" class="sr-only">Your question</label>
+      <input id="question" name="question" maxlength="1000" placeholder="Type your question" required>
+      <button class="btn btn-primary" type="submit">Ask</button>
+    </form>
+    {% if chat.messages and chat.status == 'ACTIVE' %}
+    <form method="POST" action="{{ url_for('chat.handoff') }}" class="new-chat">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-small" type="submit">Talk to a staff member</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
