@@ -66,3 +66,26 @@ class AppointmentDAO(BaseDAO):
                      .join(Doctor, AvailabilitySlot.doctor_id == Doctor.doctor_id)
                      .where(Doctor.clinic_id == clinic_id))
         return set(self.session.execute(statement).scalars())
+
+    # ---------- Phase 5: jobs, reports, records, schedule exceptions ----------
+    def find_booked_starting_between(self, from_utc, to_utc):
+        statement = (select(Appointment)
+                     .join(AvailabilitySlot, Appointment.slot_id == AvailabilitySlot.slot_id)
+                     .where(Appointment.status == AppointmentStatus.BOOKED,
+                            AvailabilitySlot.starts_at >= from_utc, AvailabilitySlot.starts_at < to_utc)
+                     .order_by(AvailabilitySlot.starts_at))
+        return list(self.session.execute(statement).unique().scalars().all())
+
+    def find_booked_for_doctor_between(self, doctor_id, from_utc, to_utc):
+        statement = (select(Appointment)
+                     .join(AvailabilitySlot, Appointment.slot_id == AvailabilitySlot.slot_id)
+                     .where(AvailabilitySlot.doctor_id == doctor_id, Appointment.status == AppointmentStatus.BOOKED,
+                            AvailabilitySlot.starts_at < to_utc, AvailabilitySlot.ends_at > from_utc)
+                     .order_by(AvailabilitySlot.starts_at))
+        return list(self.session.execute(statement).unique().scalars().all())
+
+    def patient_ids_for_doctor(self, doctor_id):
+        statement = (select(Appointment.patient_id).distinct()
+                     .join(AvailabilitySlot, Appointment.slot_id == AvailabilitySlot.slot_id)
+                     .where(AvailabilitySlot.doctor_id == doctor_id))
+        return set(self.session.execute(statement).scalars())

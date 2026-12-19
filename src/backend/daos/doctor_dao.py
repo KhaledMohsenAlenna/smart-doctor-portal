@@ -28,3 +28,7 @@ class DoctorDAO(BaseDAO):
         if name:
             statement = statement.where(Doctor.full_name.ilike(f"%{name}%"))
         return list(self.session.execute(statement.order_by(Doctor.full_name)).unique().scalars().all())
+
+    def find_active(self):
+        statement = self._active_filter(select(Doctor).where(Doctor.is_active.is_(True)).order_by(Doctor.doctor_id))
+        return list(self.session.execute(statement).unique().scalars().all())

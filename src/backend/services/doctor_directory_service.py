@@ -4,6 +4,7 @@ UC-25 clinics, UC-26 doctors, UC-27 specialties.
 Rules: only a clinic admin changes the catalog; an admin edits only their own clinic and its
 doctors; new doctors are always created in the admin's clinic.
 """
+from ..daos.appointment_dao import AppointmentDAO
 from ..daos.booking_policy_dao import BookingPolicyDAO
 from ..daos.clinic_admin_dao import ClinicAdminDAO
 from ..daos.clinic_dao import ClinicDAO
@@ -137,6 +138,10 @@ class DoctorDirectoryService:
         if doctor is None or not profile.can_manage(doctor.clinic_id):
             raise NotFoundException("Doctor not found.")
         return doctor
+
+    def upcoming_booked_count(self, doctor_id, now=None):
+        """Booked appointments of a doctor after now (shown before an admin changes the doctor)."""
+        return len(AppointmentDAO(self._database).find_booked_for_doctor_after(doctor_id, now or utcnow()))
 
     def set_doctor_active(self, actor, doctor_id, active):
         profile = self.admin_profile(actor)
