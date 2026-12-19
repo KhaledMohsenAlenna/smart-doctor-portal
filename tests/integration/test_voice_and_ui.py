@@ -4,7 +4,7 @@ import io
 import pytest
 
 from backend.adapters.speech_client import SpeechChain
-from backend.controllers import voice_controller
+from backend.controllers.patient import voice_controller
 from backend.models.exceptions import SpeechUnavailableException
 from conftest import API_HEADERS, CSRF_TOKEN
 from pathlib import Path
