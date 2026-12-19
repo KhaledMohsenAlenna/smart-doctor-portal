@@ -298,12 +298,12 @@ def test_audit_log_is_scoped(app, database, data, login):
     assert "web request" in admin_view
 
 
-def test_notifications_show_not_configured_dispatcher_and_scope(app, database, data, login):
+def test_notifications_show_dispatcher_status_and_scope(app, database, data, login):
     with app.app_context(), database.transaction():
         _save(database, Notification(appointment_id=data["other_appt"], recipient_user_id=data["patient_user"][0],
                                      type=NotificationType.REMINDER, channel="EMAIL", status="PENDING", attempts=0))
     doctor_view = login(data["doctor_user"]).get("/ops/notifications").get_data(as_text=True)
-    assert "Dispatcher Not configured" in doctor_view
+    assert "Dispatcher Not configured" not in doctor_view  # Phase 5: NotificationDispatchJob is installed
     assert f"#{data['other_appt']} " not in doctor_view  # another doctor's appointment
     assert f"#{data['other_appt']} " in login(data["admin"]).get("/ops/notifications").get_data(as_text=True)
 

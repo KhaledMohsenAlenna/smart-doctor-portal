@@ -57,3 +57,9 @@ def test_llm_is_never_called_for_a_refused_message(app, data, database):
     with app.app_context():
         service = AssistantService(database, app.config, llm_client=ForbiddenLlm())
         assert service._answer(data["clinic_a"], "What dose should I take?", utcnow())[0] == "refusal"
+
+
+@pytest.mark.parametrize("question", ["How much is a consultation?", "How much do you charge?", "الكشف بكام؟"])
+def test_price_questions_are_clinic_topics_not_refused(question):
+    """Regression: 'consultation' / 'how much' had no clinic topic, so the price question was refused."""
+    assert classify(question) is None

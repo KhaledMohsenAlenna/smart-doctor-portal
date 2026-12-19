@@ -39,3 +39,8 @@ class AuditEventDAO(BaseDAO):
         statement = (select(AuditEvent.action).distinct()
                      .where(AuditEvent.actor_user_id.in_(sorted(actor_user_ids))).order_by(AuditEvent.action))
         return list(self.session.execute(statement).scalars())
+
+    def resource_ids_with_action(self, action, resource_type):
+        statement = select(AuditEvent.resource_id).where(AuditEvent.action == action,
+                                                         AuditEvent.resource_type == resource_type)
+        return {value for value in self.session.execute(statement).scalars() if value is not None}

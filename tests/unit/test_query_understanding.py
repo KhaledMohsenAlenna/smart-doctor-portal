@@ -53,3 +53,10 @@ def test_understanding_reports_what_changed():
     reading = understand("cancle my apointment")
     assert reading.changed and reading.interpreted_as == "cancel my appointment"
     assert understand("cancel my appointment").interpreted_as is None
+
+
+def test_phrases_map_to_their_clinic_meaning():
+    # "مواعيد العيادة" asks for opening hours, "how much" asks for a price
+    assert "open" in tokens("مواعيد العيادة ايه؟") and "appointment" not in tokens("مواعيد العيادة ايه؟")
+    assert "price" in tokens("How much is a consultation?")
+    assert tokens("عايز احجز معاد مع دكتور") == ["book", "appointment", "doctor"]

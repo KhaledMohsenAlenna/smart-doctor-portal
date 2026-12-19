@@ -19,6 +19,8 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 _KEYS = {"groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
 
 SYSTEM_PROMPT = (
@@ -37,25 +39,32 @@ def build_prompt(question, sources):
 
 
 class GeminiClient:
+    """Adapter for the Gemini REST API (generateContent). Standard library only: no google-genai SDK needed."""
     provider = "gemini"
+    base_url = GEMINI_BASE_URL
 
     def __init__(self, api_key, model, timeout_seconds):
-        from google import genai  # imported here so the app runs without the package
-        from google.genai import types
-
-        self._client = genai.Client(api_key=api_key,
-                                    http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)))  # milliseconds
-        self.model = model
-        self._config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, temperature=0)
+        self._api_key = api_key
+        self.model = model or DEFAULT_GEMINI_MODEL
+        self._timeout = timeout_seconds
 
     def answer(self, question, sources):
+        payload = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                   "contents": [{"role": "user", "parts": [{"text": build_prompt(question, sources)}]}],
+                   "generationConfig": {"temperature": 0}}
+        request = urllib.request.Request(
+            f"{self.base_url}/models/{self.model}:generateContent", data=json.dumps(payload).encode("utf-8"),
+            method="POST", headers={"x-goog-api-key": self._api_key, "Content-Type": "application/json",
+                                    "User-Agent": "clinic-portal/1.0"})
         try:
-            response = self._client.models.generate_content(model=self.model, contents=build_prompt(question, sources),
-                                                           config=self._config)
-        except Exception as error:  # network, quota, bad key
-            logger.warning("gemini_llm_failed reason=%s", type(error).__name__)
+            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+            parts = body["candidates"][0]["content"]["parts"]
+            text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        except Exception as error:  # HTTP error (403 = no free tier / billing), network, quota, malformed body
+            provider_health.log_failure(self.provider, "llm", error)
             raise LlmUnavailableException() from error
-        return (response.text or "").strip()
+        return text.strip()
 
 
 class OpenAICompatibleClient:
@@ -138,11 +147,7 @@ def _build_one(provider, config, model):
         return GroqClient(api_key, model or DEFAULT_GROQ_MODEL, timeout)
     if provider == "openai":
         return OpenAIClient(api_key, model or config.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL, timeout)
-    try:
-        return GeminiClient(api_key, model or config.get("GEMINI_MODEL"), timeout)
-    except ImportError:
-        logger.warning("google-genai is not installed; Gemini is unavailable")
-        return None
+    return GeminiClient(api_key, model or config.get("GEMINI_MODEL"), timeout)
 
 
 def build_llm_client(config):
@@ -167,6 +172,15 @@ def build_llm_client(config):
         secondary = _build_one(fallback, config, None)  # the fallback uses its own default model
         if secondary is not None:
             clients.append(secondary)
+    # LLM_AUTO_FALLBACK (default on): any other provider with a usable key joins the end of the chain, so a placeholder
+    # or revoked primary key does not silently switch the assistant to extractive mode.
+    if config.get("LLM_AUTO_FALLBACK", True):
+        chosen = {client.provider for client in clients}
+        for name in PROVIDERS:
+            if name not in chosen and name not in (provider, fallback):
+                extra = _build_one(name, config, None)
+                if extra is not None:
+                    clients.append(extra)
     if not clients:
         return None
     return clients[0] if len(clients) == 1 else FallbackLlmClient(clients)

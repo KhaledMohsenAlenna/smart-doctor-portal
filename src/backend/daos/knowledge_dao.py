@@ -24,6 +24,12 @@ class KnowledgeDocumentDAO(BaseDAO):
         self.session.delete(document)
         self.session.flush()
 
+    def find_expired_published(self, now):
+        statement = select(KnowledgeDocument).where(KnowledgeDocument.status == PublicationStatus.PUBLISHED,
+                                                    KnowledgeDocument.expires_at.is_not(None),
+                                                    KnowledgeDocument.expires_at <= now)
+        return list(self.session.execute(statement).scalars().all())
+
 
 class KnowledgeChunkDAO(BaseDAO):
     model = KnowledgeChunk
@@ -45,3 +51,4 @@ class KnowledgeChunkDAO(BaseDAO):
     def delete_by_document(self, document_id):
         self.session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == document_id))
         self.session.flush()
+

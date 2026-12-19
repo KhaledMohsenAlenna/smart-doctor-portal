@@ -105,3 +105,14 @@ def test_rate_limit_does_not_suspend(monkeypatch):
     with pytest.raises(SpeechUnavailableException):
         build_stt({"STT_ENGINE": "groq", "GROQ_API_KEY": "g" * 30}).transcribe(b"audio")
     assert not provider_health.is_suspended("groq")
+
+
+def test_provider_health_registry_is_a_singleton():
+    from backend.adapters.provider_health import ProviderHealthRegistry
+
+    first, second = ProviderHealthRegistry.instance(), ProviderHealthRegistry.instance()
+    assert first is second
+    with pytest.raises(RuntimeError):
+        ProviderHealthRegistry()  # a second instance would split the circuit-breaker state
+    provider_health.suspend("groq", seconds=60)
+    assert second.is_suspended("groq") and provider_health.suspended_providers() == ["groq"]

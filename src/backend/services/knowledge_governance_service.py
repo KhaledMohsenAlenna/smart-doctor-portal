@@ -7,7 +7,9 @@ Each document is split into chunks; every chunk gets an embedding for retrieval.
 import re
 from datetime import datetime, time
 
-from ..adapters.embedding import build_embedder, cosine, from_storage, to_storage
+from ..adapters.embedding import (HASH_STRATEGY, HashEmbedder, build_embedder, cosine, from_storage, strategy_of,
+                                  tag, to_storage)
+from ..models.exceptions import LlmUnavailableException
 from ..daos.clinic_admin_dao import ClinicAdminDAO
 from ..daos.knowledge_dao import KnowledgeChunkDAO, KnowledgeDocumentDAO
 from ..models import KnowledgeChunk, KnowledgeDocument, PublicationStatus, Role, utcnow
@@ -49,7 +51,9 @@ class KnowledgeGovernanceService:
     def __init__(self, database, config):
         self._database = database
         self._max_chars = config.get("RAG_CHUNK_MAX_CHARS", 500)
-        self._embedder = build_embedder(config)
+        self._embedder = build_embedder(config)  # Strategy: hash (offline) or a semantic API model
+        self._lexical = HashEmbedder()
+        self._dense_min_score = float(config.get("RAG_MIN_SCORE_DENSE", 0.55))
         self._documents = KnowledgeDocumentDAO(database)
         self._chunks = KnowledgeChunkDAO(database)
         self._admins = ClinicAdminDAO(database)
@@ -99,10 +103,19 @@ class KnowledgeGovernanceService:
         if not pieces:
             raise ValidationException("The document has no text.")
         for index, text in enumerate(pieces):
+            name, vector = self._embed_chunk(document.title, text)
             self._chunks.save(KnowledgeChunk(
                 document_id=document.document_id, chunk_index=index, content=text,
-                embedding_ref=KnowledgeChunk.build_embedding_ref(document.document_id, document.version, index),
-                embedding=to_storage(self._embedder.embed(f"{document.title}. {text}"), is_sqlite)))
+                embedding_ref=tag(KnowledgeChunk.build_embedding_ref(document.document_id, document.version, index),
+                                  name),
+                embedding=to_storage(vector, is_sqlite)))
+
+    def _embed_chunk(self, title, text):
+        """(strategy name, vector). A failing semantic API never blocks publishing: the chunk gets a hash vector."""
+        try:
+            return self._embedder.name, self._embedder.embed(f"{title}. {text}")
+        except LlmUnavailableException:
+            return HASH_STRATEGY, self._lexical.embed(f"{title}. {text}")
 
     def reindex_all(self):
         """Old and new vectors cannot be compared, so all chunks change in one transaction."""
@@ -110,8 +123,11 @@ class KnowledgeGovernanceService:
             titles = {document.document_id: document.title for document in self._documents.find_all_by()}
             chunks = self._chunks.find_by_documents(titles.keys())
             for chunk in chunks:
-                vector = self._embedder.embed(f"{titles[chunk.document_id]}. {chunk.content}")
+                name, vector = self._embed_chunk(titles[chunk.document_id], chunk.content)
                 chunk.embedding = to_storage(vector, self._database.is_sqlite)
+                chunk.embedding_ref = tag((chunk.embedding_ref or "").split("@", 1)[0] or
+                                          KnowledgeChunk.build_embedding_ref(chunk.document_id, 1, chunk.chunk_index),
+                                          name)
         return len(chunks)
 
     # ---------- UC-31 drafts ----------
@@ -179,16 +195,49 @@ class KnowledgeGovernanceService:
         now = now or utcnow()
         documents = {document.document_id: document for document in self._documents.find_published(clinic_id)
                      if document.is_retrievable(now)}
-        query = self._embedder.embed(question)
+        chunks = self._chunks.find_by_documents(documents.keys())
+        scored = self._score_dense(question, chunks, min_score)
+        if scored is None:  # hash strategy, mixed vectors or the semantic API is down: lexical scoring
+            scored = self._score_lexical(question, chunks, min_score)
+        scored = [(score, chunk, documents[chunk.document_id]) for score, chunk in scored]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return scored[:top_k]
+
+    def _score_dense(self, question, chunks, min_score):
+        """Semantic scores when every chunk was embedded by the active semantic strategy, else None."""
+        if not self._embedder.semantic or not chunks:
+            return None
+        if any(strategy_of(chunk.embedding_ref) != self._embedder.name or chunk.embedding is None for chunk in chunks):
+            return None
+        try:
+            query = self._embedder.embed_query(question)
+        except LlmUnavailableException:
+            return None
+        threshold = self._dense_min_score if min_score > 0 else min_score
         scored = []
-        for chunk in self._chunks.find_by_documents(documents.keys()):
-            vector = from_storage(chunk.embedding)
+        for chunk in chunks:
+            score = cosine(query, from_storage(chunk.embedding))
+            if score >= threshold:
+                scored.append((score, chunk))
+        return scored
+
+    def _score_lexical(self, question, chunks, min_score):
+        query = self._lexical.embed(question)
+        titles = {}
+        scored = []
+        for chunk in chunks:
+            if strategy_of(chunk.embedding_ref) == HASH_STRATEGY and chunk.embedding is not None:
+                vector = from_storage(chunk.embedding)
+            else:  # vector of another strategy: rebuild the lexical one from the text
+                if chunk.document_id not in titles:
+                    document = self._documents.find_by_id(chunk.document_id)
+                    titles[chunk.document_id] = document.title if document else ""
+                vector = self._lexical.embed(f"{titles[chunk.document_id]}. {chunk.content}")
             if vector:
                 score = cosine(query, vector)
                 if score >= min_score:
-                    scored.append((score, chunk, documents[chunk.document_id]))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        return scored[:top_k]
+                    scored.append((score, chunk))
+        return scored
 
     def vocabulary(self, clinic_id, now=None):
         """Normalised words of the clinic's retrievable documents (titles and text), for typo correction."""

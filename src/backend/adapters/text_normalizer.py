@@ -33,7 +33,7 @@ _CONCEPTS = {
     "insurance": "insured تامين تامينات",
     "accept": "accepts accepted accepting بتقبلوا تقبلوا بتقبل تقبل بيقبل بتاخدوا بتاخد تاخدوا",
     "card": "cards كارت كروت بطاقه بطاقات",
-    "price": "prices cost costs fee fees سعر اسعار تكلفه رسوم بكام",
+    "price": "prices cost costs fee fees much سعر اسعار تكلفه رسوم بكام",
     "pay": "payment payments paying cash كاش دفع ادفع الدفع",
     "parking": "park ركنه اركن جراج باركينج",
     "phone": "telephone تليفون تليفونكم هاتف رقم",
@@ -79,9 +79,20 @@ def _stem(word):
     return word
 
 
+# Phrases whose meaning is not the sum of their words (matched on normalize()d text, article already kept).
+# "مواعيد العيادة" asks for opening hours, not for appointments.
+_PHRASES = (
+    (re.compile(r"\b(ال)?(مواعيد|ميعاد|معاد) (ال)?(عياده|عيادات|شغل|عمل|فتح)\w*"), "opening hours"),
+    (re.compile(r"\bhow much\b"), "price"),
+)
+
+
 def tokens(text):
     words = []
-    for word in normalize(text).split():
+    text = normalize(text)
+    for pattern, meaning in _PHRASES:
+        text = pattern.sub(meaning, text)
+    for word in text.split():
         if word in _CANONICAL:
             words.append(_CANONICAL[word])
             continue

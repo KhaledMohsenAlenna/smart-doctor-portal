@@ -11,6 +11,9 @@
 {% if not data.dispatcher_configured %}
 <div class="banner banner-warning" role="status"><strong>Dispatcher {{ t('Not configured') }}.</strong>
   No notification sender is installed in this deployment, so queued notifications stay Pending and no retries run.</div>
+{% else %}
+<div class="banner banner-info" role="status">Pending notifications are sent by the dispatch job
+  (<code>flask jobs run dispatch</code>, or Reports → Run jobs now). Failed sends are retried with back-off.</div>
 {% endif %}
 
 <div class="stats three">

@@ -72,3 +72,21 @@ def handoffs_for_user(database, user_id, limit=20):
 def count_open_handoffs_for_user(database, user_id):
     return len([1 for handoff, _ in handoffs_for_user(database, user_id, limit=100)
                 if handoff.status != HandoffStatus.RESOLVED])
+
+
+def expired_chat_sessions(database, now, limit=500):
+    """Chat sessions whose retention period is over (UC-41 chat retention)."""
+    statement = select(ChatSession).where(ChatSession.expires_at <= now).limit(limit)
+    return list(database.session.execute(statement).scalars().all())
+
+
+def delete_chat_session(database, chat_session):
+    """Deletes the session with its messages and handoff requests (children first)."""
+    for handoff in database.session.execute(
+            select(HandoffRequest).where(HandoffRequest.session_id == chat_session.session_id)).scalars().all():
+        database.session.delete(handoff)
+    for message in database.session.execute(
+            select(ChatMessage).where(ChatMessage.session_id == chat_session.session_id)).scalars().all():
+        database.session.delete(message)
+    database.session.delete(chat_session)
+    database.session.flush()

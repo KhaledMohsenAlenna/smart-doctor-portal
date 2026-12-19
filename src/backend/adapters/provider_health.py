@@ -5,6 +5,7 @@ usable_key(value)       None for an empty, template ("replace_with_..."), or mal
 failure_reason(error)   a short reason code for an HTTP/network failure: the status maps to a code, and the
                         provider's own error code (e.g. "invalid_api_key") is used only when it is a plain identifier,
                         because error messages can echo part of the key.
+ProviderHealthRegistry  Singleton holding the suspension state shared by every adapter and thread.
 suspend / is_suspended  after a 401/403 the provider is skipped for AUTH_COOLDOWN_SECONDS, so each request does not
                         wait for a call that cannot succeed. A restart (after fixing .env) clears it.
 """
@@ -25,8 +26,6 @@ _REASONS = {400: "bad_request", 401: "invalid_api_key", 403: "forbidden", 404: "
             408: "timeout", 413: "payload_too_large", 415: "unsupported_audio", 422: "unprocessable",
             429: "rate_limited_or_quota"}
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
-_suspended = {}
-_lock = threading.Lock()
 
 
 def key_problem(value):
@@ -80,29 +79,69 @@ def failure_reason(error):
     return None, type(error).__name__
 
 
+class ProviderHealthRegistry:
+    """Singleton: the one place that remembers which AI providers are suspended (circuit breaker).
+
+    Every request thread, every LLM / speech / embedding adapter and the background jobs must see the same state:
+    if each one kept its own copy, a revoked key would be retried on every request. The instance is created once
+    (thread-safe double-checked locking) and instance() always returns it.
+    """
+    _instance = None
+    _instance_lock = threading.Lock()
+
+    def __init__(self):
+        if ProviderHealthRegistry._instance is not None:
+            raise RuntimeError("ProviderHealthRegistry is a singleton; use ProviderHealthRegistry.instance().")
+        self._suspended = {}
+        self._lock = threading.Lock()
+
+    @classmethod
+    def instance(cls):
+        if cls._instance is None:
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
+        return cls._instance
+
+    def suspend(self, provider, seconds=AUTH_COOLDOWN_SECONDS):
+        with self._lock:
+            self._suspended[provider] = time.monotonic() + seconds
+
+    def is_suspended(self, provider):
+        with self._lock:
+            until = self._suspended.get(provider)
+            if until is None:
+                return False
+            if until <= time.monotonic():
+                del self._suspended[provider]
+                return False
+            return True
+
+    def suspended_providers(self):
+        with self._lock:
+            names = list(self._suspended)
+        return sorted(name for name in names if self.is_suspended(name))
+
+    def reset(self):
+        with self._lock:
+            self._suspended.clear()
+
+
+# Module-level functions kept for the existing callers; they all use the single registry.
 def suspend(provider, seconds=AUTH_COOLDOWN_SECONDS):
-    with _lock:
-        _suspended[provider] = time.monotonic() + seconds
+    ProviderHealthRegistry.instance().suspend(provider, seconds)
 
 
 def is_suspended(provider):
-    with _lock:
-        until = _suspended.get(provider)
-        if until is None:
-            return False
-        if until <= time.monotonic():
-            del _suspended[provider]
-            return False
-        return True
+    return ProviderHealthRegistry.instance().is_suspended(provider)
 
 
 def suspended_providers():
-    return sorted(name for name in list(_suspended) if is_suspended(name))
+    return ProviderHealthRegistry.instance().suspended_providers()
 
 
 def reset():
-    with _lock:
-        _suspended.clear()
+    ProviderHealthRegistry.instance().reset()
 
 
 def log_failure(provider, kind, error):
