@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ t('My profile') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('My profile') }}</h1>
+    <p class="muted small">{{ profile.email }} · {{ profile.role.replace('_', ' ').title() }}</p>
+  </div>
+  <div class="badge-row">
+    {% if profile.email_verified %}<span class="badge badge-verified">{{ t('E-mail confirmed') }}</span>
+    {% else %}
+    <span class="badge badge-unverified">{{ t('E-mail not confirmed') }}</span>
+    <form method="POST" action="{{ url_for('account.resend_verification') }}" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-small">{{ t('Send confirmation link') }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+
+<div class="two-columns">
+  <section class="card" aria-labelledby="details-title">
+    <h2 class="card-title" id="details-title">{{ t('Details') }}</h2>
+    {% if profile.role == 'PATIENT' %}
+    <form method="POST" action="{{ url_for('account.profile') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="full_name">{{ t('Full name') }}</label>
+      <input id="full_name" name="full_name" value="{{ profile.full_name }}" maxlength="120" required dir="auto">
+      <label class="label" for="phone">{{ t('Phone') }}</label>
+      <input id="phone" name="phone" value="{{ profile.phone }}" maxlength="20" inputmode="tel">
+      <label class="label" for="date_of_birth">{{ t('Date of birth') }}</label>
+      <input id="date_of_birth" name="date_of_birth" type="date" value="{{ profile.date_of_birth }}">
+      <button type="submit" class="btn btn-primary spaced">{{ t('Save profile') }}</button>
+    </form>
+    {% elif profile.role == 'DOCTOR' %}
+    <p><strong>{{ profile.full_name }}</strong><br><span class="muted small">{{ profile.specialty }} · {{ profile.clinic }}</span></p>
+    <form method="POST" action="{{ url_for('account.profile') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="bio">{{ t('Bio shown to patients') }}</label>
+      <textarea id="bio" name="bio" rows="5" maxlength="2000" dir="auto">{{ profile.bio }}</textarea>
+      <button type="submit" class="btn btn-primary spaced">{{ t('Save profile') }}</button>
+    </form>
+    <p class="small"><a href="{{ url_for('booking.doctor_slots', doctor_id=profile.doctor_id) }}">{{ t('See my public profile') }}</a></p>
+    {% else %}
+    <p class="muted">{{ t('Your name and clinic are managed on the Clinics & doctors page.') }}</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="password-title">
+    <h2 class="card-title" id="password-title">{{ t('Change password') }}</h2>
+    <form method="POST" action="{{ url_for('account.change_password') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="current_password">{{ t('Current password') }}</label>
+      <input type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+      <label class="label" for="new_password">{{ t('New password') }}</label>
+      <input type="password" id="new_password" name="new_password" autocomplete="new-password" required>
+      <label class="label" for="confirm_password">{{ t('Repeat the new password') }}</label>
+      <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
+      <button type="submit" class="btn spaced">{{ t('Change password') }}</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

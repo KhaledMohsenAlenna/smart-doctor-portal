@@ -119,6 +119,14 @@ class BookingService:
             results.append(view)
         return results
 
+    # ---------- UC-10 doctor profile ----------
+    def doctor_profile(self, doctor_id, now=None):
+        doctor = self._discoverable_doctor(doctor_id)
+        view = self.doctor_view(doctor)
+        next_slot = self._slots.find_open_by_doctor(doctor.doctor_id, now or utcnow(), limit=1)
+        view["next_slot"] = self.slot_view(next_slot[0], view["timezone"]) if next_slot else None
+        return view
+
     # ---------- UC-09 free slots ----------
     def available_slots(self, doctor_id, now=None, exclude_slot_id=None):
         now = now or utcnow()

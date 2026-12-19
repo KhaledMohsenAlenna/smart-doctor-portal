@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ..models import Appointment, AvailabilitySlot, Channel, DeliveryStatus, Doctor, Notification
 from .base_dao import BaseDAO
@@ -35,3 +35,24 @@ class NotificationDAO(BaseDAO):
             statement = statement.where(Doctor.doctor_id == doctor_id)
         statement = statement.order_by(Notification.notification_id.desc()).limit(limit)
         return [tuple(row) for row in self.session.execute(statement).unique().all()]
+
+    # ---------- Phase 5: delivery jobs and the notification inbox ----------
+    def find_due(self, now, limit=100):
+        """PENDING notifications whose first try or retry time has come."""
+        statement = (select(Notification)
+                     .where(Notification.status == DeliveryStatus.PENDING,
+                            or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now))
+                     .order_by(Notification.notification_id).limit(limit))
+        return list(self.session.execute(statement).scalars().all())
+
+    def find_for_recipient(self, user_id, limit=100):
+        statement = (select(Notification, Appointment)
+                     .join(Appointment, Notification.appointment_id == Appointment.appointment_id)
+                     .where(Notification.recipient_user_id == user_id)
+                     .order_by(Notification.notification_id.desc()).limit(limit))
+        return [tuple(row) for row in self.session.execute(statement).unique().all()]
+
+    def has_type_for_appointment(self, appointment_id, notification_type):
+        statement = select(Notification.notification_id).where(
+            Notification.appointment_id == appointment_id, Notification.type == notification_type).limit(1)
+        return self.session.execute(statement).first() is not None

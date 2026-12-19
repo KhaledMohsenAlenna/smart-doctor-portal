@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Medical records') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Medical records') }}</h1>
+    <p class="muted small">{% if current_actor.is_doctor %}{{ t('References to the records of patients you have an appointment with.') }}
+      {% else %}{{ t('References to your records in the clinic systems.') }}{% endif %}
+      {{ t('The portal stores only the reference; open it in the source system.') }}</p>
+  </div>
+  <div class="badge-row"><span class="badge badge-scope">{{ t('RBAC Scoped') }}</span><span class="badge badge-audit">{{ t('Audit Logged') }}</span></div>
+</div>
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr>{% if current_actor.is_doctor %}<th>{{ t('Patient') }}</th>{% endif %}<th>{{ t('Source system') }}</th><th>{{ t('Reference') }}</th><th>{{ t('Who can see it') }}</th></tr></thead>
+    <tbody>
+    {% for r in records %}
+      <tr>{% if current_actor.is_doctor %}<td>{{ r.patient }}</td>{% endif %}<td>{{ r.source_system }}</td>
+        <td><code>{{ r.external_ref }}</code></td><td class="small">{{ r.access_policy.replace('_', ' ').title() }}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="empty">{{ t('No record references.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
