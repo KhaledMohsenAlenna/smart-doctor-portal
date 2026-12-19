@@ -10,6 +10,7 @@ from ..daos.appointment_dao import AppointmentDAO
 from ..daos.booking_policy_dao import BookingPolicyDAO
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.slot_dao import SlotDAO
+from ..daos.time_off_dao import TimeOffDAO
 from ..daos.working_hours_dao import WorkingHoursDAO
 from ..models import AppointmentStatus, AvailabilitySlot, Role, SlotStatus, WorkingHours, utcnow
 from ..models.base import local_to_utc, to_local
@@ -57,6 +58,7 @@ class ScheduleService:
         self._doctors = DoctorDAO(database)
         self._hours = WorkingHoursDAO(database)
         self._slots = SlotDAO(database)
+        self._time_off = TimeOffDAO(database)
         self._appointments = AppointmentDAO(database)
         self._policies = BookingPolicyDAO(database)
         self._audit = AuditService(database)
@@ -154,6 +156,11 @@ class ScheduleService:
             hours, start_date, days, doctor.clinic.timezone, self._slot_minutes) if start > now]
         created = 0
         with self._database.transaction():
+            if candidates:
+                # UC-22: no new slot inside the doctor's time off
+                off = self._time_off.find_overlapping(doctor.doctor_id, candidates[0][0], candidates[-1][1])
+                candidates = [(start, end) for start, end in candidates
+                              if not any(entry.starts_at < end and start < entry.ends_at for entry in off)]
             if candidates:
                 taken = self._slots.find_ranges(doctor.doctor_id, candidates[0][0], candidates[-1][1])
                 new_slots = [AvailabilitySlot(doctor_id=doctor.doctor_id, starts_at=start, ends_at=end,
