@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Schedule exceptions') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Schedule exceptions') }}</h1>
+    <p class="muted small">{{ t('Booked appointments that fall inside a doctor\'s time off. Cancel them (the patient is notified) or keep them.') }}</p>
+  </div>
+</div>
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr><th>#</th><th>{{ t('Doctor') }}</th><th>{{ t('Patient') }}</th><th>{{ t('Starts') }}</th><th>{{ t('Time off') }}</th><th>{{ t('Resolve') }}</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr><td>{{ row.appointment_id }}</td><td>{{ row.doctor }}</td><td>{{ row.patient }}</td><td>{{ row.start }}</td>
+        <td class="small">{{ row.time_off.starts_at }} → {{ row.time_off.ends_at }}{% if row.time_off.reason %}<br>{{ row.time_off.reason }}{% endif %}</td>
+        <td>
+          {% for value, label, style in (('cancel', 'Cancel and notify', 'btn-danger'), ('keep', 'Keep', '')) %}
+          <form method="POST" action="{{ url_for('management.resolve_exception', appointment_id=row.appointment_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="resolution" value="{{ value }}">
+            <button type="submit" class="btn btn-small {{ style }}">{{ t(label) }}</button>
+          </form>
+          {% endfor %}
+        </td></tr>
+    {% else %}
+      <tr><td colspan="6" class="empty">{{ t('No open schedule exceptions.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

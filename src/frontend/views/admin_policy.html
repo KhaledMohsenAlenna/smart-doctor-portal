@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Booking policy') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Booking policy') }}</h1>
+    <p class="muted small">{{ t('Rules applied to every booking, cancellation and reschedule in your clinic.') }}</p>
+  </div>
+</div>
+{% if errors.form %}<div class="banner banner-error" role="alert">{{ errors.form }}</div>{% endif %}
+<section class="card narrow">
+  <form method="POST" action="{{ url_for('management.policy') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for field, (low, high, label) in limits.items() %}
+    <label class="label" for="{{ field }}">{{ t(label) }} <span class="muted small">({{ low }}–{{ high }})</span></label>
+    <input type="number" id="{{ field }}" name="{{ field }}" min="{{ low }}" max="{{ high }}" value="{{ policy[field] }}" required
+           {% if errors[field] %}aria-invalid="true" aria-describedby="{{ field }}-error"{% endif %}>
+    {% if errors[field] %}<span class="field-error" id="{{ field }}-error">{{ errors[field] }}</span>{% endif %}
+    {% endfor %}
+    <button type="submit" class="btn btn-primary spaced">{{ t('Save policy') }}</button>
+  </form>
+</section>
+{% endblock %}
