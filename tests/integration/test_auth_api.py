@@ -79,3 +79,20 @@ def test_failed_login_page_shows_error(app, data):
 def test_pages_redirect_to_login_when_logged_out(app, data):
     response = app.test_client().get("/doctor/workspace")
     assert response.status_code == 302 and "/login" in response.headers["Location"]
+
+
+def test_login_upgrades_a_legacy_hash_to_argon2id(app, database, data):
+    from werkzeug.security import generate_password_hash
+
+    from backend.models import User
+
+    with app.app_context(), database.transaction():
+        user = database.session.query(User).filter_by(email="doc1@test.local").one()
+        user.password_hash = generate_password_hash("test-password-1")
+    response = app.test_client().post("/api/v1/auth/login",
+                                      json={"email": "doc1@test.local", "password": "test-password-1"},
+                                      headers=API_HEADERS)
+    assert response.status_code == 200
+    with app.app_context():
+        stored = database.session.query(User).filter_by(email="doc1@test.local").one().password_hash
+    assert stored.startswith("$argon2id$")
