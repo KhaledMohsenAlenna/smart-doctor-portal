@@ -22,6 +22,7 @@ from ..daos.chat_dao import HandoffRequestDAO, delete_chat_session, expired_chat
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.knowledge_dao import KnowledgeDocumentDAO
 from ..daos.notification_dao import NotificationDAO
+from ..daos.patient_dao import PatientDAO
 from ..daos.user_dao import UserDAO
 from ..daos.working_hours_dao import WorkingHoursDAO
 from ..models import Actor, DeliveryStatus, NotificationType, Role, utcnow
@@ -49,6 +50,7 @@ class NotificationDispatchJob:
         self._sender = sender or build_sender(config)
         self._notifications = NotificationDAO(database)
         self._users = UserDAO(database)
+        self._patients = PatientDAO(database)
         self._appointments = AppointmentDAO(database)
 
     def _message(self, notification):
@@ -62,6 +64,15 @@ class NotificationDispatchJob:
         text = NOTIFICATION_TEXT.get(notification.type.value, notification.type.value)
         return f"ClinicCare: {text}", f"{text}{when}\nAppointment #{notification.appointment_id}."
 
+    def _address(self, notification, user):
+        """E-mail address for EMAIL, the patient's phone number for SMS."""
+        if user is None:
+            return None
+        if getattr(notification.channel, "value", notification.channel) == "SMS":
+            patient = self._patients.find_by_user_id(user.user_id)
+            return patient.phone if patient else None
+        return user.email
+
     def run(self, now=None):
         now = now or utcnow()
         result = {"sent": 0, "retry": 0, "failed": 0}
@@ -72,7 +83,7 @@ class NotificationDispatchJob:
                 user = users.get(notification.recipient_user_id)
                 subject, body = self._message(notification)
                 try:
-                    self._sender.send(notification.channel, user.email if user else None, subject, body)
+                    self._sender.send(notification.channel, self._address(notification, user), subject, body)
                     notification.mark_sent()
                     result["sent"] += 1
                 except DeliveryError:

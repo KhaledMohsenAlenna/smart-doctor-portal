@@ -98,6 +98,10 @@ class Config:
             "SMTP_PASSWORD": _env("SMTP_PASSWORD"),
             "SMTP_FROM": _env("SMTP_FROM"),
             "SMTP_USE_TLS": _env_bool("SMTP_USE_TLS", True),
+            # Outgoing SMS. Empty SMS_GATEWAY_URL = SMS go to the dev outbox too.
+            "SMS_GATEWAY_URL": _env("SMS_GATEWAY_URL"),
+            "SMS_GATEWAY_TOKEN": _env("SMS_GATEWAY_TOKEN"),
+            "SMS_SENDER_ID": _env("SMS_SENDER_ID", "ClinicCare"),
             # Length of one bookable slot; the data dictionary has no column for it.
             "SLOT_MINUTES": int(_env("SLOT_MINUTES", 30)),
             # LLM: "groq", "openai", "gemini" or "none"; empty = first provider with a key. LLM_MODEL = primary's model.

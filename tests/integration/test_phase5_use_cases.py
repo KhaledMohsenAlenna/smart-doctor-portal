@@ -435,3 +435,23 @@ def test_anonymous_user_is_sent_to_login(app):
     assert app.test_client().get("/profile").status_code == 302
     assert app.test_client().get("/api/v1/account/profile").status_code == 401
     assert "Forgot your password?" in app.test_client().get("/login").get_data(as_text=True)
+
+
+def test_sms_notifications_go_to_the_patients_phone(app, database, data):
+    with app.app_context():
+        with database.transaction():
+            patient = database.session.query(Patient).filter_by(user_id=data["patient_user"][0]).one()
+            patient.phone = "+201001112223"
+            _save(database, Notification(appointment_id=data["future_appt"], recipient_user_id=data["patient_user"][0],
+                                         type=NotificationType.BOOKED, channel="SMS", status="PENDING", attempts=0))
+        recorder = RecordingSender()
+        assert run_jobs(database, app.config, ["dispatch"], sender=recorder)["dispatch"]["sent"] == 1
+        assert recorder.sent == [("SMS", "+201001112223")]
+
+
+class RecordingSender(MessageSender):
+    def __init__(self):
+        self.sent = []
+
+    def send(self, channel, to, subject, body):
+        self.sent.append((getattr(channel, "value", channel), to))
