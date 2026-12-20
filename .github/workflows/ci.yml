@@ -35,6 +35,20 @@ jobs:
           pytest --cov=src/backend --cov-report=term-missing --cov-report=xml \
                  --cov-report=html --cov-fail-under=80 --junitxml=test-results.xml
 
+      - name: Coverage summary on the run page
+        if: always()
+        run: |
+          {
+            echo "## Test coverage"
+            echo ""
+            echo "**Whole backend:** $(python -m coverage report --format=total) %"
+            echo ""
+            echo "### Controllers and repositories (DAOs) - gate 80 %"
+            echo ""
+            python -m coverage report --include="src/backend/controllers/*,src/backend/daos/*" \
+                   --format=markdown --sort=cover
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Coverage of controllers and repositories only
         run: |
           python -m coverage report --include="src/backend/controllers/*,src/backend/daos/*" --fail-under=80
