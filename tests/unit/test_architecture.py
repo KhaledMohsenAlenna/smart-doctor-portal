@@ -10,7 +10,7 @@ import pytest
 
 from backend.adapters.embedding import EmbeddingStrategy, GeminiEmbedder, HashEmbedder, OpenAIEmbedder
 from backend.adapters.messaging import MessageSender, OutboxSender, SmtpSender
-from backend.app import create_app, load_config
+from backend.app import blueprint_table, create_app, load_config
 from backend.controllers import DOMAIN_PACKAGES, discover_blueprints
 
 BACKEND = Path(__file__).resolve().parents[2] / "src" / "backend"
@@ -48,6 +48,7 @@ def test_configurations_differ_and_production_needs_a_secret(monkeypatch):
     with pytest.raises(RuntimeError):
         load_config("production")
     monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     production = load_config("production")
     assert production["DEBUG"] is False and production["SESSION_COOKIE_SECURE"] is True
     with pytest.raises(ValueError):
@@ -82,3 +83,30 @@ def test_controllers_never_import_the_repository_layer_directly():
 def test_strategy_and_adapter_hierarchies():
     assert all(issubclass(cls, EmbeddingStrategy) for cls in (HashEmbedder, GeminiEmbedder, OpenAIEmbedder))
     assert all(issubclass(cls, MessageSender) for cls in (OutboxSender, SmtpSender))
+
+
+def test_production_refuses_to_start_without_its_database(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        load_config("production")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    assert load_config("production")["DATABASE_URL"] == "sqlite:///:memory:"
+
+
+def test_blueprints_command_lists_every_package(monkeypatch):
+    monkeypatch.setenv("TEST_DATABASE_URL", "sqlite:///:memory:")
+    app = create_app("testing")
+    try:
+        output = app.test_cli_runner().invoke(args=["blueprints"]).output
+        rows = blueprint_table(app)
+        assert {package for package, *_ in rows} == set(DOMAIN_PACKAGES)
+        assert all(routes > 0 for *_, routes in rows)
+        assert ("patient", "booking_api") in {(package, name) for package, name, *_ in rows}
+        for package in DOMAIN_PACKAGES:
+            assert package in output
+        # every route outside the few core pages (/, /health, language switch, static) belongs to a blueprint
+        loose = {rule.endpoint for rule in app.url_map.iter_rules() if "." not in rule.endpoint}
+        assert len(loose) <= 6, loose
+    finally:
+        app.extensions["database"].dispose()

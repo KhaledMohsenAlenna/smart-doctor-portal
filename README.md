@@ -94,6 +94,15 @@ docker run -p 5000:5000 -e SECRET_KEY=change-me-32-characters-minimum -e DATABAS
 The container seeds the demo data on start (`SEED_ON_START=false` to skip). `docker compose -f deployment/docker-compose.yml up`
 starts the app together with PostgreSQL.
 
+### Blueprints
+
+```bash
+flask --app "src.backend.app:create_app('development')" blueprints   # package, blueprint, URL prefix, routes
+```
+
+`create_app()` finds every Blueprint in the domain packages `controllers/auth`, `patient`, `doctor`, `admin` and
+`operations` (`discover_blueprints()`), so a new controller module is registered without editing the factory.
+
 ### Background jobs
 
 ```bash
