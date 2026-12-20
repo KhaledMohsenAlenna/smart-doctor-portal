@@ -6,13 +6,12 @@ message, so the login form does not reveal which e-mails are registered.
 """
 import re
 
-from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..daos.clinic_admin_dao import ClinicAdminDAO
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.patient_dao import PatientDAO
 from ..daos.user_dao import UserDAO
-from ..models import AccountStatus, Patient, Role, User, utcnow
+from ..models import AccountStatus, Patient, Role, User, passwords, utcnow
 from ..models.exceptions import (AccountLockedException, ConflictException, ForbiddenException,
                                  UnauthenticatedException, ValidationException)
 from .audit_service import AuditService
@@ -23,8 +22,6 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ]{7,20}$")
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
-# Checked when the e-mail is unknown, so both failure paths take about the same time.
-_DUMMY_HASH = generate_password_hash("not-a-real-password")
 
 
 def validate_password(password):
@@ -79,7 +76,7 @@ class AuthService:
         with self._database.transaction():
             user = self._users.find_by_email(email)
             if user is None:
-                check_password_hash(_DUMMY_HASH, password)
+                passwords.verify_password(passwords.dummy_hash(), password)
                 raise UnauthenticatedException(INVALID_LOGIN)
             if user.is_locked(now):
                 error = AccountLockedException(self._locked_message(user, now))
@@ -93,6 +90,8 @@ class AuthService:
                 error = ForbiddenException("This account is disabled. Please contact the clinic.")
             else:
                 user.register_successful_login()
+                if user.password_needs_rehash():  # legacy Werkzeug hash or old Argon2 parameters
+                    user.password_hash = User.hash_password(password)
                 self._audit.record(user.user_id, "LOGIN_SUCCEEDED", "user", user.user_id)
         # raised after the commit, so the failed-attempt counter is saved
         if error is not None:

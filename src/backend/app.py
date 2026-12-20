@@ -23,7 +23,7 @@ from .adapters.tls import ensure_trusted_certificates
 from .daos.database import Database
 from .i18n import LANGUAGES, SESSION_LANGUAGE, current_language, text_direction, translate
 from .middleware.auth import csrf_token, current_actor, verify_csrf
-from .models import Role
+from .models import Role, passwords
 from .models.exceptions import DomainException, UnauthenticatedException
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +91,10 @@ class Config:
             "DEFAULT_CLINIC_ID": int(_env("DEFAULT_CLINIC_ID", 1)),
             "SHOW_DEMO_CREDENTIALS": _env_bool("SHOW_DEMO_CREDENTIALS", cls.SHOW_DEMO_CREDENTIALS),
             "SEED_DEFAULT_PASSWORD": _env("SEED_DEFAULT_PASSWORD", "ClinicCare2026"),
+            # Argon2id cost (models/passwords.py): 3 passes over 64 MiB with 4 lanes by default.
+            "PASSWORD_HASH_TIME_COST": int(_env("PASSWORD_HASH_TIME_COST", 3)),
+            "PASSWORD_HASH_MEMORY_KIB": int(_env("PASSWORD_HASH_MEMORY_KIB", 65536)),
+            "PASSWORD_HASH_PARALLELISM": int(_env("PASSWORD_HASH_PARALLELISM", 4)),
             # Outgoing e-mail (adapters/messaging.py). Empty SMTP_HOST = dev outbox (log + in-memory, links shown).
             "SMTP_HOST": _env("SMTP_HOST"),
             "SMTP_PORT": int(_env("SMTP_PORT", 587)),
@@ -158,6 +162,9 @@ class TestingConfig(Config):
             values[key] = None
         values["LLM_PROVIDER"] = "none"
         values["EMBEDDING_BACKEND"] = "hash"
+        # cheap Argon2id parameters keep hundreds of test users fast; still the same algorithm and format
+        values["PASSWORD_HASH_TIME_COST"], values["PASSWORD_HASH_MEMORY_KIB"] = 1, 1024
+        values["PASSWORD_HASH_PARALLELISM"] = 1
         return values
 
 
@@ -411,6 +418,8 @@ def create_app(config_name=None, overrides=None):
     if overrides:
         app.config.update(overrides)
     logging.basicConfig(level=logging.DEBUG if app.config["DEBUG"] else logging.INFO)
+    passwords.configure(app.config["PASSWORD_HASH_TIME_COST"], app.config["PASSWORD_HASH_MEMORY_KIB"],
+                        app.config["PASSWORD_HASH_PARALLELISM"])
     for key_name, problem in provider_health.key_report(app.config).items():  # names only, never values
         logger.warning("config_key_unusable name=%s problem=%s (provider skipped; fallback used)", key_name, problem)
     database = Database().init_app(app)

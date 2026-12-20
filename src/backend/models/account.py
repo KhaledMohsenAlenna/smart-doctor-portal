@@ -3,7 +3,7 @@ from typing import Optional
 
 from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
-from werkzeug.security import check_password_hash, generate_password_hash
+from . import passwords
 
 from .base import Base, enum_column_type
 from .enums import AccountStatus, Role, TokenType
@@ -30,19 +30,17 @@ class User(Base):
 
     @staticmethod
     def hash_password(plain):
-        return generate_password_hash(plain)
+        return passwords.hash_password(plain)
 
     @staticmethod
     def normalize_email(email):
         return (email or "").strip().lower()
 
     def verify_password(self, plain):
-        if not plain or not self.password_hash:
-            return False
-        try:
-            return check_password_hash(self.password_hash, plain)
-        except (TypeError, ValueError):
-            return False
+        return passwords.verify_password(self.password_hash, plain)
+
+    def password_needs_rehash(self):
+        return passwords.needs_rehash(self.password_hash)
 
     def register_failed_login(self, now):
         self.failed_logins = (self.failed_logins or 0) + 1
