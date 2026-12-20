@@ -21,14 +21,14 @@ the knowledge base the assistant uses.
 Monolithic Flask application following MVC:
 
 ```
-src/backend/models        entities, enums, domain exceptions      (Model)
+src/backend/models        entities, enums, domain exceptions, Argon2id passwords (Model)
 src/backend/daos          database access, one DAO per table       (Model)
 src/backend/services      business rules and transactions          (Model)
-src/backend/adapters      embedding strategies, LLM / e-mail adapters, provider health
+src/backend/adapters      embedding strategies, LLM / e-mail / SMS adapters, provider health
 src/backend/controllers   Blueprints in domain packages: auth, patient, doctor, admin,
                           operations (+ common helpers)            (Controller)
 src/backend/services/jobs.py  background jobs (reminders, dispatch, expiry, slots, retention)
-src/backend/middleware    session actor, role checks, CSRF
+src/backend/middleware    session actor, role checks, CSRF, rate limits (429)
 src/frontend/views        Jinja2 templates                         (View)
 src/frontend/css          style sheet                              (View)
 deployment/               schema.sql, seed.py, docker-compose.yml, .env.example, docker-entrypoint.sh
@@ -119,8 +119,9 @@ Admins can also run them from `/admin/reports` (Run jobs). Without `SMTP_HOST` m
 .venv\Scripts\pytest --cov=src/backend
 ```
 
-408 tests (unit + Flask `test_client` integration) on an in-memory SQLite database; no server needed.
-Coverage is about 90% overall and above 80% for controllers and DAOs; CI fails below 80%.
+449 tests (171 unit in 13 files + 279 Flask `test_client` integration in 15 files) on an in-memory SQLite database;
+no server needed.
+Coverage is 92% overall and 92% for controllers and DAOs; CI fails below 80% and shows the table in the job summary.
 
 ## Screens
 
