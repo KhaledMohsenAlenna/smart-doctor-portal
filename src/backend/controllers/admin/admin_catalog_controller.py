@@ -4,10 +4,10 @@ Page: /admin/clinics (endpoint clinic_admin.setup). JSON API: /api/v1/admin/...
 """
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.doctor_directory_service import DoctorDirectoryService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.doctor_directory_service import DoctorDirectoryService
+from ..common.responses import database, json_body, json_ok
 
 clinic_admin_bp = Blueprint("clinic_admin", __name__, url_prefix="/admin")
 admin_api_bp = Blueprint("admin_api", __name__, url_prefix="/api/v1/admin")

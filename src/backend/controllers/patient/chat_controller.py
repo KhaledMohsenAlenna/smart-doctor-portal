@@ -1,11 +1,11 @@
 """ChatController: patient dashboard with the clinic assistant (UC-17, UC-18) and /api/v1/chat."""
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.assistant_service import TICKET_NOTICE_PREFIX_AR, AssistantService
-from ..services.booking_service import BookingService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.assistant_service import TICKET_NOTICE_PREFIX_AR, AssistantService
+from ...services.booking_service import BookingService
+from ..common.responses import database, json_body, json_ok
 
 chat_bp = Blueprint("chat", __name__)
 chat_api_bp = Blueprint("chat_api", __name__, url_prefix="/api/v1/chat")

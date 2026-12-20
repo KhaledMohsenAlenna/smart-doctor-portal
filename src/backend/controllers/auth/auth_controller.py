@@ -1,10 +1,10 @@
 """AuthController: S1 login / register screens and /api/v1/auth (UC-01, UC-03, UC-04)."""
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import clear_actor_from_session, current_actor, require_actor, store_actor_in_session
-from ..models.exceptions import DomainException
-from ..services.auth_service import AuthService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import clear_actor_from_session, current_actor, require_actor, store_actor_in_session
+from ...models.exceptions import DomainException
+from ...services.auth_service import AuthService
+from ..common.responses import database, json_body, json_ok
 
 auth_bp = Blueprint("auth", __name__)
 auth_api_bp = Blueprint("auth_api", __name__, url_prefix="/api/v1/auth")
@@ -18,6 +18,16 @@ DEMO_ACCOUNTS = (
 
 def _service():
     return AuthService(database(), current_app.config)
+
+
+def _send_verification(user_id):
+    """UC-02: e-mail a confirmation link right after registration (never blocks the registration)."""
+    from .account_controller import send_verification_for
+
+    try:
+        return send_verification_for(user_id)
+    except DomainException:
+        return None
 
 
 def _start_session(identity):
@@ -65,6 +75,9 @@ def register():
         else:
             _start_session(identity)
             flash(f"Welcome, {identity['display_name']}. Your account is ready.", "success")
+            link = _send_verification(identity["user_id"])
+            if link:
+                flash(f"Please confirm your e-mail. Development link (no mail server): {link}", "info")
             return redirect("/")
     form.pop("password", None)
     form.pop("confirm_password", None)
@@ -84,6 +97,7 @@ def logout():
 def api_register():
     identity = _service().register_patient(json_body())
     _start_session(identity)
+    _send_verification(identity["user_id"])
     return json_ok(identity, 201)
 
 

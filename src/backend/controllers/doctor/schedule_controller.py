@@ -5,11 +5,11 @@ The doctor is always taken from the session (current_actor), never from the requ
 """
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..models.schedule import WEEKDAY_NAMES
-from ..services.schedule_service import ScheduleService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...models.schedule import WEEKDAY_NAMES
+from ...services.schedule_service import ScheduleService
+from ..common.responses import database, json_body, json_ok
 
 doctor_bp = Blueprint("doctor", __name__, url_prefix="/doctor")
 schedule_api_bp = Blueprint("schedule_api", __name__, url_prefix="/api/v1/schedule")

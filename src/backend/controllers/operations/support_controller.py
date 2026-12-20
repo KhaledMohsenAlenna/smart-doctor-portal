@@ -10,13 +10,13 @@ Roles: patient, doctor and clinic admin. Anonymous users are sent to sign in (40
 """
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..models.exceptions import ValidationException
-from ..services.support_ticket_service import (CATEGORIES, MAX_MESSAGE_CHARS, MAX_SUBJECT_CHARS,
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...models.exceptions import ValidationException
+from ...services.support_ticket_service import (CATEGORIES, MAX_MESSAGE_CHARS, MAX_SUBJECT_CHARS,
                                                SupportTicketService)
-from .phase5_support import register_status_pages
-from .responses import database, json_body, json_ok
+from ..common.phase5_support import register_status_pages
+from ..common.responses import database, json_body, json_ok
 
 ROLES = (Role.PATIENT, Role.DOCTOR, Role.CLINIC_ADMIN)
 

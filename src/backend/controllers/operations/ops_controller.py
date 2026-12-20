@@ -4,11 +4,11 @@ Clinic admins (their clinic) and doctors (themselves only); 403 for every other 
 """
 from flask import Blueprint, current_app, render_template, request
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.ops_views_service import OpsViewsService
-from .phase5_support import register_status_pages
-from .responses import database
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.ops_views_service import OpsViewsService
+from ..common.phase5_support import register_status_pages
+from ..common.responses import database
 
 ops_bp = Blueprint("ops", __name__, url_prefix="/ops")
 register_status_pages(ops_bp)

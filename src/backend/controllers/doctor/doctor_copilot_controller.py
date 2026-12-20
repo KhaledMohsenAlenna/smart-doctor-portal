@@ -5,11 +5,11 @@ against that doctor by DoctorCopilotService (403 otherwise). Writes go through t
 """
 from flask import Blueprint, current_app, render_template, request, url_for, session
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.doctor_copilot_service import DoctorCopilotService
-from .phase5_support import confirm_then_apply, register_status_pages
-from .responses import database
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.doctor_copilot_service import DoctorCopilotService
+from ..common.phase5_support import confirm_then_apply, register_status_pages
+from ..common.responses import database
 
 doctor_copilot_bp = Blueprint("doctor_copilot", __name__, url_prefix="/doctor/copilot")
 register_status_pages(doctor_copilot_bp)

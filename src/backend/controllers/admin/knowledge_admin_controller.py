@@ -1,12 +1,12 @@
 """KnowledgeAdminController: S6 knowledge base of the clinic (UC-31, UC-32) and /api/v1/knowledge."""
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from ..middleware.auth import require_actor, role_required
-from ..models import Role
-from ..services.assistant_service import AssistantService
-from .chat_controller import mode_label
-from ..services.knowledge_governance_service import KnowledgeGovernanceService
-from .responses import database, json_body, json_ok
+from ...middleware.auth import require_actor, role_required
+from ...models import Role
+from ...services.assistant_service import AssistantService
+from ..patient.chat_controller import mode_label
+from ...services.knowledge_governance_service import KnowledgeGovernanceService
+from ..common.responses import database, json_body, json_ok
 
 knowledge_admin_bp = Blueprint("knowledge_admin", __name__, url_prefix="/admin/knowledge")
 knowledge_api_bp = Blueprint("knowledge_api", __name__, url_prefix="/api/v1/knowledge")

@@ -5,9 +5,9 @@ answer cross-role and cross-user access with a real 403 (and 404 for missing rec
 """
 from flask import current_app, flash, redirect, render_template, request
 
-from ..middleware.auth import require_actor
-from ..models.exceptions import ForbiddenException, NotFoundException
-from ..services.confirmation import ConfirmationGate
+from ...middleware.auth import require_actor
+from ...models.exceptions import ForbiddenException, NotFoundException
+from ...services.confirmation import ConfirmationGate
 
 CONFIRM_FIELD = "confirm_token"
 

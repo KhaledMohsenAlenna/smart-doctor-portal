@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Time off') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Time off') }}</h1>
+    <p class="muted small">{{ t('Free slots inside the period are blocked. Booked appointments are kept and sent to the clinic admin to resolve.') }}</p>
+  </div>
+</div>
+{% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+<div class="two-columns">
+  <section class="card" aria-labelledby="new-off">
+    <h2 class="card-title" id="new-off">{{ t('Add time off') }}</h2>
+    <form method="POST" action="{{ url_for('availability.time_off') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field-row">
+        <div><label class="label" for="start_date">{{ t('From date') }}</label>
+          <input type="date" id="start_date" name="start_date" value="{{ form.start_date or '' }}" required></div>
+        <div><label class="label" for="start_time">{{ t('From time (optional)') }}</label>
+          <input type="time" id="start_time" name="start_time" value="{{ form.start_time or '' }}"></div>
+      </div>
+      <div class="field-row">
+        <div><label class="label" for="end_date">{{ t('To date') }}</label>
+          <input type="date" id="end_date" name="end_date" value="{{ form.end_date or '' }}" required></div>
+        <div><label class="label" for="end_time">{{ t('To time (optional)') }}</label>
+          <input type="time" id="end_time" name="end_time" value="{{ form.end_time or '' }}"></div>
+      </div>
+      <label class="label" for="reason">{{ t('Reason (optional)') }}</label>
+      <input id="reason" name="reason" maxlength="255" value="{{ form.reason or '' }}" dir="auto">
+      <button type="submit" class="btn btn-primary spaced">{{ t('Save time off') }}</button>
+    </form>
+  </section>
+  <section class="card" aria-labelledby="coming-off">
+    <h2 class="card-title" id="coming-off">{{ t('Coming time off') }}</h2>
+    <ul class="plain-list">
+    {% for p in periods %}
+      <li><strong>{{ p.starts_at }}</strong> → <strong>{{ p.ends_at }}</strong>{% if p.reason %} · <span class="muted">{{ p.reason }}</span>{% endif %}</li>
+    {% else %}
+      <li class="empty">{{ t('No time off planned.') }}</li>
+    {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Reports') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Reports') }}</h1>
+    <p class="muted small">{{ report.from }} → {{ report.to }} ({{ report.timezone }})</p>
+  </div>
+</div>
+{% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+<form method="GET" action="{{ url_for('management.reports') }}" class="filters card">
+  <label class="label" for="from">{{ t('From') }}</label><input type="date" id="from" name="from" value="{{ report.from }}">
+  <label class="label" for="to">{{ t('To') }}</label><input type="date" id="to" name="to" value="{{ report.to }}">
+  <button type="submit" class="btn btn-small btn-primary">{{ t('Show') }}</button>
+  <a class="btn btn-small" href="{{ url_for('management.reports', **{'from': report.from, 'to': report.to, 'format': 'csv'}) }}">{{ t('Download CSV') }}</a>
+</form>
+
+<div class="stats three">
+  <div class="card stat"><span class="muted small">{{ t('Appointments') }}</span><strong>{{ report.total_appointments }}</strong></div>
+  <div class="card stat"><span class="muted small">{{ t('No-show rate') }}</span><strong>{{ report.no_show_rate }}%</strong></div>
+  <div class="card stat"><span class="muted small">{{ t('Cancellation rate') }}</span><strong>{{ report.cancellation_rate }}%</strong></div>
+  <div class="card stat"><span class="muted small">{{ t('Slot utilisation') }}</span><strong>{{ report.slot_utilisation }}%</strong></div>
+  {% for status, count in report.by_status.items() %}
+  <div class="card stat"><span class="muted small">{{ status.replace('_', ' ').title() }}</span><strong>{{ count }}</strong></div>
+  {% endfor %}
+</div>
+
+<section class="card table-scroll">
+  <h2 class="card-title">{{ t('Per doctor') }}</h2>
+  <table class="table">
+    <thead><tr><th>{{ t('Doctor') }}</th><th>{{ t('Total') }}</th>{% for s in report.by_status %}<th>{{ s.replace('_', ' ').title() }}</th>{% endfor %}<th>{{ t('No-show rate') }}</th></tr></thead>
+    <tbody>
+    {% for row in report.per_doctor %}
+      <tr><td>{{ row.doctor }}</td><td>{{ row.total }}</td>{% for s in report.by_status %}<td>{{ row[s] }}</td>{% endfor %}<td>{{ row.no_show_rate }}%</td></tr>
+    {% else %}
+      <tr><td colspan="7" class="empty">{{ t('No appointments in this period.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2 class="card-title">{{ t('Background jobs') }}</h2>
+  <p class="muted small">{{ t('They also run on a schedule (flask jobs run). Notifications sent:') }}
+    {% for status, count in report.notifications.items() %}{{ status.title() }} {{ count }}{% if not loop.last %}, {% endif %}{% else %}0{% endfor %}</p>
+  <form method="POST" action="{{ url_for('management.run_background_jobs') }}" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-small">{{ t('Run jobs now (reminders, dispatch, slots, expiry, retention)') }}</button>
+  </form>
+</section>
+{% endblock %}
