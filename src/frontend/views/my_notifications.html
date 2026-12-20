@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ t('My notifications') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('My notifications') }}</h1>
+    <p class="muted small">{{ t('Messages about your appointments, newest first.') }}</p>
+  </div>
+</div>
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr><th>{{ t('Message') }}</th><th>{{ t('Appointment') }}</th><th>{{ t('Channel') }}</th><th>{{ t('Delivery') }}</th></tr></thead>
+    <tbody>
+    {% for n in notifications %}
+      <tr><td>{{ t(n.text) }}</td>
+        <td class="small">#{{ n.appointment_id }}{% if n.doctor %} · {{ n.doctor }}{% endif %}{% if n.appointment_start %} · {{ n.appointment_start }}{% endif %}</td>
+        <td>{{ n.channel.title() }}</td>
+        <td><span class="badge status-{{ n.status|lower }}">{{ n.status.title() }}</span></td></tr>
+    {% else %}
+      <tr><td colspan="4" class="empty">{{ t('You have no notifications yet.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

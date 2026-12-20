@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Users and roles') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Users and roles') }}</h1>
+    <p class="muted small">{{ t("Admins and doctors of your clinic, and patients who booked here. A suspended or disabled account cannot log in.") }}</p>
+  </div>
+  <div class="badge-row"><span class="badge badge-scope">{{ t('RBAC Scoped') }}</span><span class="badge badge-audit">{{ t('Audit Logged') }}</span></div>
+</div>
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr><th>{{ t('Name') }}</th><th>{{ t('Email') }}</th><th>{{ t('Role') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr><td>{{ u.name }}{% if u.is_me %} <span class="badge badge-muted">{{ t('you') }}</span>{% endif %}</td>
+        <td class="small">{{ u.email }}{% if not u.email_verified %} <span class="badge badge-unverified">{{ t('unconfirmed') }}</span>{% endif %}</td>
+        <td>{{ u.role.replace('_', ' ').title() }}</td>
+        <td><span class="badge {{ 'badge-verified' if u.status == 'ACTIVE' else 'badge-expired' }}">{{ u.status.title() }}</span>
+          {% if u.locked %}<span class="badge badge-escalate">{{ t('Locked') }}</span>{% endif %}</td>
+        <td>{% if not u.is_me %}
+          <form method="POST" action="{{ url_for('management.set_user_status', user_id=u.user_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="sr-only" for="status-{{ u.user_id }}">{{ t('Status') }}</label>
+            <select id="status-{{ u.user_id }}" name="status">
+              {% for s in ('ACTIVE', 'SUSPENDED', 'DISABLED') %}<option value="{{ s }}" {% if s == u.status %}selected{% endif %}>{{ s.title() }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn btn-small">{{ t('Apply') }}</button>
+          </form>
+          {% if u.locked %}
+          <form method="POST" action="{{ url_for('management.unlock_user', user_id=u.user_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-small">{{ t('Unlock') }}</button>
+          </form>
+          {% endif %}
+        {% endif %}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">{{ t('No users.') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

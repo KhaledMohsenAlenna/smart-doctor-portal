@@ -1,8 +1,7 @@
 import argparse
-import importlib
 import os
 import sys
-from datetime import datetime, time, timedelta
+from datetime import time, timedelta
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +10,9 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from backend.app import load_config, load_environment
 from backend.daos.base_dao import BaseDAO
 from backend.daos.database import Database
+from backend.daos.slot_dao import SlotDAO
+from backend.services.knowledge_governance_service import KnowledgeGovernanceService
+from backend.services.schedule_service import ScheduleService
 from backend.models import (
     AccountStatus,
     Actor,
@@ -33,12 +35,10 @@ from backend.models import (
     WorkingHours,
     utcnow,
 )
-from backend.models.base import local_to_utc, to_local
 
 CLINICS = (("ClinicCare Downtown", "Africa/Cairo"), ("ClinicCare Nasr City", "Africa/Cairo"))
 SPECIALTIES = ("Cardiology", "Dermatology", "Pediatrics")
 WORKING_DAYS = (6, 0, 1, 2, 3)
-SLOT_TIMES = (time(10, 0), time(10, 30), time(11, 0), time(13, 0), time(13, 30), time(16, 0))
 SLOT_MINUTES = 30
 SEED_DAYS = 10
 
@@ -160,45 +160,41 @@ def seed_people(database, password):
     return clinics, doctors, patients, admin_user
 
 
-def seed_schedule(database, clinics, doctors, patients):
+def seed_schedule(database, config, clinics, doctors, patients):
     hours = BaseDAO(database, WorkingHours)
-    slots = BaseDAO(database, AvailabilitySlot)
-    created = 0
-    first_slots = {}
+    schedule = ScheduleService(database, config)
     for doctor in doctors:
-        clinic = next(item for item in clinics if item.clinic_id == doctor.clinic_id)
         if not hours.find_all_by(doctor_id=doctor.doctor_id):
             for weekday in WORKING_DAYS:
                 hours.save(WorkingHours(doctor_id=doctor.doctor_id, weekday=weekday, start_time=time(9, 0),
                                         end_time=time(17, 0)))
-        today = to_local(utcnow(), clinic.timezone).date()
-        for offset in range(1, SEED_DAYS + 1):
-            day = today + timedelta(days=offset)
-            if day.weekday() not in WORKING_DAYS:
-                continue
-            for slot_time in SLOT_TIMES:
-                starts_at = local_to_utc(datetime.combine(day, slot_time), clinic.timezone)
-                slot = slots.find_one_by(doctor_id=doctor.doctor_id, starts_at=starts_at)
-                if slot is None:
-                    slot = slots.save(AvailabilitySlot(doctor_id=doctor.doctor_id, starts_at=starts_at,
-                                                       ends_at=starts_at + timedelta(minutes=SLOT_MINUTES),
-                                                       status=SlotStatus.OPEN, version=0))
-                    created += 1
-                first_slots.setdefault(doctor.doctor_id, []).append(slot)
-    log(f"availability slots: {created} created")
+        # Slots come from the working hours through the real service (UC-40), not a fixed list.
+        result = schedule.generate_slots(Actor.of(doctor.user_id, Role.DOCTOR, doctor.clinic_id), SEED_DAYS)
+        log(f"{doctor.full_name}: {result['created']} slots created")
 
     appointments = BaseDAO(database, Appointment)
+    slots = SlotDAO(database)
+    now = utcnow()
     booked = 0
+    # Upcoming bookings: first and third open slot.
     for patient, doctor, slot_index in ((patients[0], doctors[0], 0), (patients[1], doctors[1], 2)):
         if appointments.find_one_by(patient_id=patient.patient_id, status=AppointmentStatus.BOOKED):
             continue
-        slot = first_slots[doctor.doctor_id][slot_index]
-        if not slot.is_open():
+        open_slots = slots.find_open_by_doctor(doctor.doctor_id, now)
+        if len(open_slots) <= slot_index:
             continue
-        slot.reserve()
-        appointments.save(Appointment(patient_id=patient.patient_id, slot_id=slot.slot_id,
-                                      status=AppointmentStatus.BOOKED, reschedule_count=0, created_at=utcnow()))
-        booked += 1
+        booked += _book(appointments, open_slots[slot_index], patient)
+
+    # Two appointments that started earlier today, so the doctor workspace can close them (UC-20).
+    base = now.replace(second=0, microsecond=0) - timedelta(minutes=now.minute % SLOT_MINUTES)
+    for offset, patient in ((-90, patients[0]), (-30, patients[1])):
+        starts_at = base + timedelta(minutes=offset)
+        if slots.find_one_by(doctor_id=doctors[0].doctor_id, starts_at=starts_at):
+            continue
+        slot = slots.save(AvailabilitySlot(doctor_id=doctors[0].doctor_id, starts_at=starts_at,
+                                           ends_at=starts_at + timedelta(minutes=SLOT_MINUTES),
+                                           status=SlotStatus.OPEN, version=0))
+        booked += _book(appointments, slot, patient)
     log(f"appointments: {booked} created")
 
     references = BaseDAO(database, RecordReference)
@@ -208,14 +204,16 @@ def seed_schedule(database, clinics, doctors, patients):
                                         access_policy=RecordAccessPolicy.PATIENT_AND_TREATING_DOCTOR.value))
 
 
+def _book(appointments, slot, patient):
+    slot.reserve()
+    appointments.save(Appointment(patient_id=patient.patient_id, slot_id=slot.slot_id,
+                                  status=AppointmentStatus.BOOKED, reschedule_count=0, created_at=utcnow()))
+    return 1
+
+
 def seed_knowledge(database, config, clinic, admin_user):
-    try:
-        module = importlib.import_module("backend.services.knowledge_governance_service")
-    except ModuleNotFoundError:
-        log("knowledge documents skipped: the feature/db-ai-rag slice is not merged yet")
-        return
     admin = Actor.of(admin_user.user_id, Role.CLINIC_ADMIN, clinic.clinic_id)
-    governance = module.KnowledgeGovernanceService.build(database, config, lambda: "seed-script")
+    governance = KnowledgeGovernanceService(database, config)
     existing = {document.title for document in governance.list_documents(admin)}
     documents = BaseDAO(database, KnowledgeDocument)
     for title, target, content in DOCUMENTS:
@@ -244,12 +242,15 @@ def main(argv=None):
     database = Database(config["DATABASE_URL"])
     password = os.environ.get("SEED_DEFAULT_PASSWORD", config["SEED_DEFAULT_PASSWORD"])
     try:
-        if args.apply_schema:
-            database.apply_sql_script((PROJECT_ROOT / "deployment" / "schema.sql").read_text())
+        if database.is_sqlite:
+            database.create_tables()
+            log("SQLite tables created from the models")
+        elif args.apply_schema:
+            database.apply_sql_script((PROJECT_ROOT / "deployment" / "schema.sql").read_text(encoding="utf-8"))
             log("schema applied")
         with database.transaction():
             clinics, doctors, patients, admin_user = seed_people(database, password)
-            seed_schedule(database, clinics, doctors, patients)
+            seed_schedule(database, config, clinics, doctors, patients)
         seed_knowledge(database, config, clinics[0], admin_user)
     finally:
         database.dispose()

@@ -1,11 +1,12 @@
 import secrets
 from functools import wraps
 
-from flask import g, request, session
+from flask import current_app, g, request, session
 
 from ..models.actor import Actor
 from ..models.enums import Role
 from ..models.exceptions import ForbiddenException, UnauthenticatedException
+from ..services.auth_service import AuthService
 
 SESSION_ACTOR_ID = "actor_id"
 SESSION_ROLE = "role"
@@ -18,7 +19,10 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 def store_actor_in_session(user_id, role, clinic_id, display_name=None):
+    language = session.get("ui_lang")  # the chosen UI language survives the new login session
     session.clear()
+    if language:
+        session["ui_lang"] = language
     session.permanent = True
     session["display_name"] = display_name
     session[SESSION_ACTOR_ID] = int(user_id)
@@ -46,6 +50,10 @@ def current_actor():
     try:
         actor = Actor.of(actor_id, role, session.get(SESSION_CLINIC_ID))
     except (TypeError, ValueError):
+        session.clear()
+        return None
+    auth = AuthService(current_app.extensions["database"], current_app.config)
+    if not auth.is_session_user_valid(actor.user_id, actor.role):
         session.clear()
         return None
     g.actor = actor

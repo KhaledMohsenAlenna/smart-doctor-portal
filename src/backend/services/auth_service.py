@@ -1,184 +1,132 @@
-"""AuthService: registration, login with lockout, sessions, logout.
-Owns the transactions. Never touches SQLAlchemy directly (DAOs only).
+"""AuthService: patient registration (UC-01), login with lockout (UC-03), logout (UC-04).
+
+Passwords are stored as salted hashes (werkzeug). After User.MAX_FAILED_LOGINS wrong passwords
+the account is locked for User.LOCK_MINUTES. Unknown e-mail and wrong password give the same
+message, so the login form does not reveal which e-mails are registered.
 """
-import logging
 import re
-from datetime import date, datetime, timedelta
-
-from src.backend.daos.auth_token_dao import AuthTokenDAO
-from src.backend.daos.base_dao import transaction
-from src.backend.daos.patient_dao import PatientDAO
-from src.backend.daos.session_dao import SessionDAO
-from src.backend.daos.user_dao import UserDAO
-from src.backend.exceptions import (ConflictException, ForbiddenException,
-                                    TooManyRequestsException,
-                                    UnauthenticatedException, ValidationException)
-from src.backend.models import AuthSession, AuthToken, Patient, User
-from . import crypto
-
-log = logging.getLogger(__name__)
-
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-PHONE_RE = re.compile(r"^\+?[0-9]{7,15}$")
-INVALID_CREDENTIALS = "Invalid email or password."
 
 
-def utcnow() -> datetime:
-    """Naive UTC (the database stores UTC, see data design 4.4.2)."""
-    return datetime.utcnow()
+from ..daos.clinic_admin_dao import ClinicAdminDAO
+from ..daos.doctor_dao import DoctorDAO
+from ..daos.patient_dao import PatientDAO
+from ..daos.user_dao import UserDAO
+from ..models import AccountStatus, Patient, Role, User, passwords, utcnow
+from ..models.exceptions import (AccountLockedException, ConflictException, ForbiddenException,
+                                 UnauthenticatedException, ValidationException)
+from .audit_service import AuditService
+from .validation import optional_text, required_text
+
+INVALID_LOGIN = "Invalid email or password."
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_PATTERN = re.compile(r"^\+?[0-9 ]{7,20}$")
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
 
 
-class LoggingNotifier:
-    """Default notifier used until EmailSmsAdapter (Mai) is wired in.
-    Never logs the token itself in production-like configs."""
-
-    def send_verification(self, email: str, raw_token: str) -> None:
-        log.info("verification e-mail queued for %s", email)
+def validate_password(password):
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
+        raise ValidationException(f"The password must have at least {MIN_PASSWORD_LENGTH} characters.")
+    if len(password) > MAX_PASSWORD_LENGTH:
+        raise ValidationException(f"The password must have at most {MAX_PASSWORD_LENGTH} characters.")
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9]", password):
+        raise ValidationException("The password must contain letters and numbers.")
+    return password
 
 
 class AuthService:
-    def __init__(self, settings: dict, notifier=None, users=None, patients=None,
-                 sessions=None, tokens=None):
-        self.s = settings
-        self.notifier = notifier or LoggingNotifier()
-        self.users = users or UserDAO()
-        self.patients = patients or PatientDAO()
-        self.sessions = sessions or SessionDAO()
-        self.tokens = tokens or AuthTokenDAO()
-        # constant-time defence: verify against a dummy hash for unknown e-mails
-        self._dummy_hash = crypto.hash_password("dummy-password-1", self.s["BCRYPT_ROUNDS"])
+    def __init__(self, database, config):
+        self._database = database
+        self._default_clinic_id = config.get("DEFAULT_CLINIC_ID", 1)
+        self._users = UserDAO(database)
+        self._patients = PatientDAO(database)
+        self._doctors = DoctorDAO(database)
+        self._admins = ClinicAdminDAO(database)
+        self._audit = AuditService(database)
 
-    # ------------------------------------------------------------ validation
+    # ---------- UC-01 register ----------
+    def register_patient(self, data):
+        full_name = required_text(data, "full_name", 120)
+        email = User.normalize_email(required_text(data, "email", 255))
+        if not EMAIL_PATTERN.match(email):
+            raise ValidationException("Enter a valid email address.")
+        password = validate_password(data.get("password"))
+        if "confirm_password" in data and data.get("confirm_password") != password:
+            raise ValidationException("The two passwords do not match.")
+        phone = optional_text(data, "phone", 20)
+        if phone and not PHONE_PATTERN.match(phone):
+            raise ValidationException("Enter the phone number with digits only, e.g. +201001234567.")
+
+        with self._database.transaction():
+            if self._users.find_by_email(email) is not None:
+                raise ConflictException("An account with this email already exists.")
+            user = self._users.save(User(email=email, password_hash=User.hash_password(password), role=Role.PATIENT,
+                                         status=AccountStatus.ACTIVE, failed_logins=0))
+            self._patients.save(Patient(user_id=user.user_id, full_name=full_name, phone=phone))
+            self._audit.record(user.user_id, "USER_REGISTERED", "user", user.user_id)
+        return self.session_identity(user)
+
+    # ---------- UC-03 login ----------
+    def login(self, email, password, now=None):
+        now = now or utcnow()
+        email = User.normalize_email(email)
+        if not email or not password:
+            raise ValidationException("Enter your email and password.")
+        error = None
+        with self._database.transaction():
+            user = self._users.find_by_email(email)
+            if user is None:
+                passwords.verify_password(passwords.dummy_hash(), password)
+                raise UnauthenticatedException(INVALID_LOGIN)
+            if user.is_locked(now):
+                error = AccountLockedException(self._locked_message(user, now))
+            elif not user.verify_password(password):
+                user.register_failed_login(now)
+                locked = user.is_locked(now)
+                self._audit.record(user.user_id, "ACCOUNT_LOCKED" if locked else "LOGIN_FAILED", "user", user.user_id)
+                error = AccountLockedException(self._locked_message(user, now)) if locked \
+                    else UnauthenticatedException(INVALID_LOGIN)
+            elif not user.is_active():
+                error = ForbiddenException("This account is disabled. Please contact the clinic.")
+            else:
+                user.register_successful_login()
+                if user.password_needs_rehash():  # legacy Werkzeug hash or old Argon2 parameters
+                    user.password_hash = User.hash_password(password)
+                self._audit.record(user.user_id, "LOGIN_SUCCEEDED", "user", user.user_id)
+        # raised after the commit, so the failed-attempt counter is saved
+        if error is not None:
+            raise error
+        return self.session_identity(user)
+
     @staticmethod
-    def normalize_email(email) -> str:
-        return (email or "").strip().lower()
+    def _locked_message(user, now):
+        minutes = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
+        return f"Too many failed attempts. Try again in {minutes} minute(s)."
 
-    def _validate_registration(self, dto: dict) -> dict:
-        email = self.normalize_email(dto.get("email"))
-        password = dto.get("password") or ""
-        full_name = (dto.get("full_name") or "").strip()
-        phone = (dto.get("phone") or "").strip() or None
-        dob_raw = (dto.get("date_of_birth") or "").strip() or None
-        errors = {}
+    # ---------- UC-04 logout ----------
+    def record_logout(self, actor):
+        if actor is None:
+            return
+        with self._database.transaction():
+            self._audit.record(actor.user_id, "LOGOUT", "user", actor.user_id)
 
-        if not EMAIL_RE.match(email) or len(email) > 255:
-            errors["email"] = "Enter a valid e-mail address."
-        if not (8 <= len(password) <= crypto.MAX_PASSWORD_LEN):
-            errors["password"] = "Password must be 8 to 64 characters."
-        elif not (re.search(r"[A-Za-z]", password) and re.search(r"[0-9]", password)):
-            errors["password"] = "Password must contain letters and digits."
-        if not (2 <= len(full_name) <= 120):
-            errors["full_name"] = "Full name must be 2 to 120 characters."
-        if phone and not PHONE_RE.match(phone):
-            errors["phone"] = "Enter a valid phone number."
-        dob = None
-        if dob_raw:
-            try:
-                dob = date.fromisoformat(dob_raw)
-                if dob >= date.today():
-                    raise ValueError
-            except ValueError:
-                errors["date_of_birth"] = "Enter a valid past date (YYYY-MM-DD)."
-        if errors:
-            exc = ValidationException("Please correct the highlighted fields.")
-            exc.details = errors
-            raise exc
-        return dict(email=email, password=password, full_name=full_name,
-                    phone=phone, dob=dob)
+    def is_session_user_valid(self, user_id, role):
+        user = self._users.find_by_id(user_id)  # skips soft-deleted users
+        return user is not None and user.is_active() and user.role == role
 
-    # -------------------------------------------------------------- register
-    def register(self, dto: dict) -> dict:
-        """UC-01. The role is ALWAYS PATIENT: any role in the request is ignored."""
-        v = self._validate_registration(dto)
-        if self.users.email_exists(v["email"]):
-            raise ConflictException("An account with this e-mail already exists.",
-                                    code="EMAIL_TAKEN")
-        now = utcnow()
-        raw_verify = crypto.new_token()
-        with transaction():
-            user = self.users.save(User(
-                email=v["email"],
-                password_hash=crypto.hash_password(v["password"], self.s["BCRYPT_ROUNDS"]),
-                role="PATIENT", status="ACTIVE", failed_logins=0))
-            self.patients.save(Patient(user_id=user.user_id, full_name=v["full_name"],
-                                       phone=v["phone"], date_of_birth=v["dob"]))
-            self.tokens.save(AuthToken(
-                user_id=user.user_id, type="VERIFY_EMAIL",
-                token_hash=crypto.hash_token(raw_verify),
-                expires_at=now + timedelta(hours=self.s["VERIFY_TOKEN_TTL_HOURS"])))
-            result = self._user_dict(user, v["full_name"])
-        # after COMMIT: sending e-mail never blocks/rolls back the registration
-        try:
-            self.notifier.send_verification(v["email"], raw_verify)
-        except Exception:  # pragma: no cover
-            log.exception("could not send verification e-mail")
-        return result
-
-    # ----------------------------------------------------------------- login
-    def authenticate(self, email, password, now=None):
-        """UC-03. Returns (user_dict, raw_session_token) or raises."""
-        now = now or utcnow()
-        email = self.normalize_email(email)
-        password = password or ""
-        user = self.users.find_by_email(email) if email else None
-
-        if user is None:
-            crypto.verify_password(password, self._dummy_hash)  # equalise timing
-            raise UnauthenticatedException(INVALID_CREDENTIALS, code="INVALID_CREDENTIALS")
-
-        if user.is_locked(now):
-            raise TooManyRequestsException(
-                "Too many failed attempts. Try again later.", code="ACCOUNT_LOCKED")
-
-        if not crypto.verify_password(password, user.password_hash):
-            with transaction():  # committed even though we raise afterwards
-                user.failed_logins = (user.failed_logins or 0) + 1
-                if user.failed_logins >= self.s["MAX_FAILED_LOGINS"]:
-                    user.locked_until = now + timedelta(minutes=self.s["LOCK_MINUTES"])
-                    user.failed_logins = 0
-                self.users.update(user)
-            raise UnauthenticatedException(INVALID_CREDENTIALS, code="INVALID_CREDENTIALS")
-
-        if not user.is_active():
-            raise ForbiddenException("This account is not active.", code="ACCOUNT_INACTIVE")
-
-        raw = crypto.new_token()
-        with transaction():
-            user.failed_logins = 0
-            user.locked_until = None
-            self.users.update(user)
-            self.sessions.save(AuthSession(
-                user_id=user.user_id, token_hash=crypto.hash_token(raw),
-                expires_at=now + timedelta(hours=self.s["SESSION_TTL_HOURS"])))
-            result = self._user_dict(user)
-        return result, raw
-
-    # --------------------------------------------------------------- session
-    def resolve_session(self, raw_token, now=None):
-        """Used by the auth middleware. Returns (user, session) or None."""
-        if not raw_token:
-            return None
-        now = now or utcnow()
-        sess = self.sessions.find_active_by_hash(crypto.hash_token(raw_token), now)
-        if sess is None:
-            return None
-        user = self.users.find_by_id(sess.user_id)
-        if user is None or not user.is_active():
-            return None
-        return user, sess
-
-    def logout(self, session_id: int) -> None:
-        """UC-04. The session can never be reused after this."""
-        with transaction():
-            self.sessions.revoke(session_id, utcnow())
-
-    def describe_user(self, user) -> dict:
-        return self._user_dict(user)
-
-    # --------------------------------------------------------------- helpers
-    def _user_dict(self, user, full_name=None) -> dict:
-        if full_name is None:
-            patient = self.patients.find_by_user_id(user.user_id)
-            full_name = patient.full_name if patient else None
-        return {"user_id": user.user_id, "email": user.email, "role": user.role,
-                "full_name": full_name, "email_verified": user.is_email_verified()}
+    # ---------- what goes into the session ----------
+    def session_identity(self, user):
+        clinic_id, display_name = self._default_clinic_id, user.email
+        if user.role == Role.PATIENT:
+            patient = self._patients.find_by_user_id(user.user_id)
+            display_name = patient.full_name if patient else user.email
+        elif user.role == Role.DOCTOR:
+            doctor = self._doctors.find_by_user_id(user.user_id)
+            if doctor:
+                clinic_id, display_name = doctor.clinic_id, doctor.full_name
+        elif user.role == Role.CLINIC_ADMIN:
+            admin = self._admins.find_by_user_id(user.user_id)
+            if admin:
+                clinic_id = admin.clinic_id
+        return {"user_id": user.user_id, "role": user.role.value, "clinic_id": clinic_id,
+                "display_name": display_name, "email": user.email}

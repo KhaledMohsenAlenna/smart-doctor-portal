@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "partials/ai_status.html" import confidence_badge, greeting_bubble, mode_badge, voice_badges, voice_script with context %}
+{% from "partials/assistant_tools.html" import action_buttons with context %}
+{% block title %}{{ t('My dashboard') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">{{ t('Hello') }}, {{ display_name }}</h1>
+  <a class="btn btn-primary" href="{{ url_for('booking.doctor_search') }}">{{ t('Book an appointment') }}</a>
+</div>
+
+<div class="two-columns wide-right">
+  <section class="card" aria-labelledby="next-title">
+    <div class="card-header">
+      <h2 class="card-title" id="next-title">{{ t('Upcoming appointments') }}</h2>
+      <a class="small" href="{{ url_for('booking.my_appointments') }}">{{ t('All') }}</a>
+    </div>
+    {% for a in appointments[:4] %}
+    <div class="appointment-row">
+      <div class="date-box"><strong>{{ a.day }}</strong><span>{{ a.month }}</span></div>
+      <div><strong>{{ a.doctor }}</strong><div class="muted small">{{ a.specialty }} · {{ a.time }}</div></div>
+      <span class="badge status-booked">{{ t('Booked') }}</span>
+    </div>
+    {% else %}
+    <p class="empty">{{ t('No upcoming appointments.') }}</p>
+    {% endfor %}
+  </section>
+
+  <section class="card assistant-card" id="assistant" aria-labelledby="assistant-title">
+    <div class="card-header">
+      <h2 class="card-title" id="assistant-title">{{ t('Clinic assistant') }}</h2>
+      {% if chat.messages %}
+      <form method="POST" action="{{ url_for('chat.new_conversation') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-small" type="submit">{{ t('New conversation') }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ greeting_bubble() }}
+    <p class="muted small">{{ t("Answers come only from the clinic's approved information. It does not give medical advice.") }}</p>
+
+    <!-- Hands-free mode: shown only when voice.js runs; typed chat below works without it -->
+    <div id="voice-loop" class="voice-panel" hidden>
+      <div class="voice-controls">
+        <button type="button" class="btn btn-primary" data-voice-toggle aria-pressed="false">{{ t('Start voice-only mode') }}</button>
+        <label class="check small"><input type="checkbox" data-show-transcript> {{ t('Show transcript') }}</label>
+        <span class="voice-engines">{{ voice_badges() }}</span>
+      </div>
+      <p class="voice-state small" data-voice-state aria-live="polite"></p>
+      <div class="banner banner-error" data-voice-error role="alert" hidden></div>
+    </div>
+
+    <ol class="chat-log" aria-live="polite" aria-label="{{ t('Conversation') }}">
+      {% for m in chat.messages %}
+      {% if m.sender == 'PATIENT' %}
+      <li class="message message-user"><p dir="auto">{{ m.text }}</p></li>
+      {% else %}
+      {% set meta = last_answer if last_answer and last_answer.message_id == m.message_id else None %}
+      <li class="message message-assistant {% if m.kind == 'notice' %}kind-abstained{% endif %}">
+        {% if meta and meta.intent == 'admin_action' %}
+        <div class="badge-row"><span class="badge badge-confirm">{{ t('Admin-only task') }}</span></div>
+        {% elif meta and meta.kind == 'tool' %}
+        <div class="badge-row"><span class="badge badge-mode">{{ t('Live clinic data') }}</span>{% if meta.write %}<span class="badge badge-confirm">{{ t('Needs confirmation') }}</span>{% endif %}</div>
+        {% elif meta and (meta.confidence or meta.mode_label) %}
+        <div class="badge-row">{{ confidence_badge(meta.confidence) }}{{ mode_badge(meta.mode_label) }}</div>
+        {% elif m.sources %}
+        <div class="badge-row">{{ confidence_badge('verified') }}</div>
+        {% endif %}
+        <p dir="auto" class="pre-line">{{ m.text }}</p>
+        {% if meta and meta.actions %}{{ action_buttons(meta.actions) }}{% endif %}
+        {% if meta and meta.interpreted_as %}<p class="muted small">{{ t('Understood as:') }} {{ meta.interpreted_as }}</p>{% endif %}
+        {% if m.sources %}<div class="sources">{{ t('Sources:') }} {% for s in m.sources %}<span class="chip">{{ s }}</span> {% endfor %}</div>{% endif %}
+        {% if meta and meta.suggested_action %}<a class="btn btn-small" href="{{ meta.suggested_action.url }}">{{ t(meta.suggested_action.label) }}</a>{% endif %}
+      </li>
+      {% endif %}
+      {% else %}
+      <li class="muted small chat-empty">{{ t('Ask about booking, cancelling, opening hours, location or insurance.') }}</li>
+      {% endfor %}
+    </ol>
+
+    {% if chat.open_ticket %}
+    <div class="banner banner-info ticket-banner" role="status">
+      <span>{{ t('Staff ticket') }} #{{ chat.open_ticket.ticket_id }} {{ t('is open — you can keep chatting with the assistant.') }}</span>
+      {% if has_endpoint('support.contact_page') %}<a href="{{ url_for('support.contact_page') }}">{{ t('See staff replies') }}</a>{% endif %}
+    </div>
+    {% endif %}
+
+    <div class="suggestions" aria-label="{{ t('Suggested questions') }}">
+      {% for q in suggestions %}
+      <form method="POST" action="{{ url_for('chat.ask') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="question" value="{{ t(q) }}">
+        <button class="chip-button" type="submit">{{ t(q) }}</button>
+      </form>
+      {% endfor %}
+    </div>
+
+    <form method="POST" action="{{ url_for('chat.ask') }}" class="ask-row spaced">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="question" class="sr-only">{{ t('Your question') }}</label>
+      <input id="question" name="question" maxlength="1000" placeholder="{{ t('Type or dictate your question') }}" required data-dictate>
+      <button class="btn btn-primary" type="submit">{{ t('Ask') }}</button>
+    </form>
+    {% if chat.messages and not chat.session_ticket_open %}
+    <form method="POST" action="{{ url_for('chat.handoff') }}" class="new-chat">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-small" type="submit">{{ t('Talk to a staff member') }}</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}{{ voice_script() }}{% endblock %}

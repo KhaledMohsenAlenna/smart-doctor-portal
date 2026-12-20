@@ -23,5 +23,32 @@ services:
       retries: 20
       start_period: 10s
 
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: doctor-portal:latest
+    container_name: portal-web
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLASK_CONFIG: ${FLASK_CONFIG:-production}
+      SECRET_KEY: ${SECRET_KEY:-change-me-to-a-long-random-string}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
+      SEED_ON_START: ${SEED_ON_START:-true}
+      SEED_DEFAULT_PASSWORD: ${SEED_DEFAULT_PASSWORD:-ClinicCare2026}
+      SHOW_DEMO_CREDENTIALS: ${SHOW_DEMO_CREDENTIALS:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-hash}
+    ports:
+      - "${WEB_PORT:-5000}:5000"
+
 volumes:
   portal_pgdata:

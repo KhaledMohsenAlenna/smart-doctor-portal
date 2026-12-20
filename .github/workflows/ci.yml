@@ -1,0 +1,99 @@
+# CI/CD: on every push and pull request
+#   1. run the unit + integration test suite with coverage (fails under 80 %)
+#   2. build the Docker image and check that the container answers /api/v1/health
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run pytest with coverage (controllers, repositories, services)
+        env:
+          FLASK_CONFIG: testing
+        run: |
+          pytest --cov=src/backend --cov-report=term-missing --cov-report=xml \
+                 --cov-report=html --cov-fail-under=80 --junitxml=test-results.xml
+
+      - name: Coverage summary on the run page
+        if: always()
+        run: |
+          {
+            echo "## Test coverage"
+            echo ""
+            echo "**Whole backend:** $(python -m coverage report --format=total) %"
+            echo ""
+            echo "### Controllers and repositories (DAOs) - gate 80 %"
+            echo ""
+            python -m coverage report --include="src/backend/controllers/*,src/backend/daos/*" \
+                   --format=markdown --sort=cover
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Coverage of controllers and repositories only
+        run: |
+          python -m coverage report --include="src/backend/controllers/*,src/backend/daos/*" --fail-under=80
+
+      - name: Upload coverage and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.xml
+            htmlcov/
+            test-results.xml
+
+  docker:
+    name: Build and verify Docker image
+    runs-on: ubuntu-latest
+    needs: tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t doctor-portal:ci .
+
+      - name: Start container (SQLite, seeded on start)
+        run: |
+          docker run -d --name portal -p 5000:5000 \
+            -e SECRET_KEY=ci-only-secret-key-not-for-production \
+            -e DATABASE_URL=sqlite:////app/data/portal.db \
+            doctor-portal:ci
+
+      - name: Wait for /api/v1/health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5000/api/v1/health; then echo; echo "healthy"; exit 0; fi
+            sleep 2
+          done
+          docker logs portal
+          exit 1
+
+      - name: Smoke test the login page and doctor search API
+        run: |
+          curl -fsS -o /dev/null -w "login page: %{http_code}\n" http://localhost:5000/login
+          curl -fsS http://localhost:5000/api/v1/doctors | head -c 300; echo
+
+      - name: Container logs
+        if: always()
+        run: docker logs portal || true

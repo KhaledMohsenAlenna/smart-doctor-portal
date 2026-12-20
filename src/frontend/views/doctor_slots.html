@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ data.doctor.full_name }}{% endblock %}
+{% block content %}
+{% set doctor = data.doctor %}
+<p><a href="{{ url_for('booking.doctor_search') }}" class="muted small">&larr; Back to search</a></p>
+<section class="card">
+  <h1 class="page-title">{{ doctor.full_name }}</h1>
+  <p class="muted small">{{ doctor.specialty }} · {{ doctor.clinic }} · times in {{ doctor.timezone }}</p>
+  {% if doctor.bio %}<p>{{ doctor.bio }}</p>{% endif %}
+</section>
+
+<section class="card spaced" aria-labelledby="slots-title">
+  <h2 class="card-title" id="slots-title">Choose a free time</h2>
+  {% if not current_actor %}
+  <p class="muted small">You will be asked to log in before the booking is confirmed.</p>
+  {% endif %}
+  {% for day in data.days %}
+  <h3 class="small-title">{{ day.label }}</h3>
+  <div class="slot-list">
+    {% for slot in day.slots %}
+    <a class="slot" href="{{ url_for('booking.confirm_page', slot_id=slot.slot_id) }}">{{ slot.time }}</a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No free times in the next {{ data.horizon_days }} days.</p>
+  {% endfor %}
+</section>
+{% endblock %}
