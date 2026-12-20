@@ -14,7 +14,7 @@ except ImportError:  # .env support is optional; real environment variables stil
     load_dotenv = None
 from urllib.parse import urlparse
 
-from flask import (Blueprint, Flask, flash, g, jsonify, redirect, render_template, request,
+from flask import (Blueprint, Flask, flash, g, jsonify, make_response, redirect, render_template, request,
                    session, url_for)
 from werkzeug.exceptions import HTTPException
 
@@ -23,8 +23,9 @@ from .adapters.tls import ensure_trusted_certificates
 from .daos.database import Database
 from .i18n import LANGUAGES, SESSION_LANGUAGE, current_language, text_direction, translate
 from .middleware.auth import csrf_token, current_actor, verify_csrf
+from .middleware.rate_limit import FixedWindowRateLimiter, check_rate_limit
 from .models import Role, passwords
-from .models.exceptions import DomainException, UnauthenticatedException
+from .models.exceptions import DomainException, TooManyRequestsException, UnauthenticatedException
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_ROOT = PROJECT_ROOT / "src" / "frontend"
@@ -95,6 +96,10 @@ class Config:
             "PASSWORD_HASH_TIME_COST": int(_env("PASSWORD_HASH_TIME_COST", 3)),
             "PASSWORD_HASH_MEMORY_KIB": int(_env("PASSWORD_HASH_MEMORY_KIB", 65536)),
             "PASSWORD_HASH_PARALLELISM": int(_env("PASSWORD_HASH_PARALLELISM", 4)),
+            # Rate limits (middleware/rate_limit.py), "requests/seconds"; over the limit = 429.
+            "RATE_LIMIT_ENABLED": _env_bool("RATE_LIMIT_ENABLED", True),
+            "RATE_LIMIT_AUTH": _env("RATE_LIMIT_AUTH", "20/60"),            # per IP address
+            "RATE_LIMIT_ASSISTANT": _env("RATE_LIMIT_ASSISTANT", "30/60"),  # per user (or IP address)
             # Outgoing e-mail (adapters/messaging.py). Empty SMTP_HOST = dev outbox (log + in-memory, links shown).
             "SMTP_HOST": _env("SMTP_HOST"),
             "SMTP_PORT": int(_env("SMTP_PORT", 587)),
@@ -244,6 +249,7 @@ def _register_request_hooks(app):
         incoming = request.headers.get(REQUEST_ID_HEADER, "")
         g.request_id = incoming if VALID_REQUEST_ID.match(incoming) else uuid.uuid4().hex
         verify_csrf()
+        check_rate_limit(app)
 
     @app.after_request
     def _expose_request_id(response):
@@ -272,6 +278,8 @@ def _register_request_hooks(app):
 def _register_error_handlers(app):
     @app.errorhandler(DomainException)
     def _domain_error(error):
+        if isinstance(error, TooManyRequestsException):
+            return _too_many_requests(error)
         if _wants_json():
             return _error_json(error.status_code, error.error_code, error.message, error.details)
         if isinstance(error, UnauthenticatedException) and "auth.login" in app.view_functions:
@@ -279,6 +287,15 @@ def _register_error_handlers(app):
             return redirect(url_for("auth.login", next=request.path))
         flash(f"{error.message} ({error.status_code})", "error")
         return redirect(_safe_back_url())
+
+    def _too_many_requests(error):
+        if _wants_json():
+            response = _error_json(429, error.error_code, error.message, error.details)
+        else:
+            response = make_response(render_template("error.html", request_id=get_request_id(),
+                                                     message=error.message, status=429), 429)
+        response.headers["Retry-After"] = str(error.retry_after)
+        return response
 
     @app.errorhandler(HTTPException)
     def _http_error(error):
@@ -422,6 +439,7 @@ def create_app(config_name=None, overrides=None):
                         app.config["PASSWORD_HASH_PARALLELISM"])
     for key_name, problem in provider_health.key_report(app.config).items():  # names only, never values
         logger.warning("config_key_unusable name=%s problem=%s (provider skipped; fallback used)", key_name, problem)
+    app.extensions["rate_limiter"] = FixedWindowRateLimiter()
     database = Database().init_app(app)
     if database.is_sqlite:
         database.create_tables()  # PostgreSQL tables come from deployment/schema.sql
