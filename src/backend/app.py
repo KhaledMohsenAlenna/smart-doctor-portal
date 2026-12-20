@@ -166,6 +166,8 @@ class ProductionConfig(Config):
     def load(cls):
         if not os.environ.get("SECRET_KEY"):
             raise RuntimeError("SECRET_KEY must be set in production.")
+        if not os.environ.get(cls.DATABASE_URL_ENV):
+            raise RuntimeError(f"{cls.DATABASE_URL_ENV} must be set in production (no built-in default database).")
         values = super().load()
         # Secure cookies need HTTPS; SESSION_COOKIE_SECURE=false allows a plain-HTTP demo (e.g. docker on a LAN IP).
         values["SESSION_COOKIE_SECURE"] = _env_bool("SESSION_COOKIE_SECURE", True)
@@ -286,9 +288,24 @@ def _register_controller_blueprints(app):
     """Bonus 1A: one Blueprint per domain module, grouped in packages (controllers/auth, patient, doctor, ...)."""
     from .controllers import discover_blueprints
 
-    for _, blueprint in discover_blueprints():
+    packages = app.extensions.setdefault("blueprint_packages", {})
+    for package, blueprint in discover_blueprints():
         if blueprint.name not in app.blueprints:
             app.register_blueprint(blueprint)
+        packages[blueprint.name] = package
+
+
+def blueprint_table(app):
+    """[(package, blueprint, url_prefix, route count)] of every registered controller Blueprint."""
+    counts = {}
+    for rule in app.url_map.iter_rules():
+        owner = rule.endpoint.rpartition(".")[0]
+        if owner:
+            counts[owner] = counts.get(owner, 0) + 1
+    packages = app.extensions.get("blueprint_packages", {})
+    rows = [(package, name, app.blueprints[name].url_prefix or "/", counts.get(name, 0))
+            for name, package in packages.items()]
+    return sorted(rows)
 
 
 def _welcome(app):
@@ -357,6 +374,12 @@ def _register_core_routes(app):
         return jsonify({"status": "ok", "config": app.config["CONFIG_NAME"]})
 
 def _register_cli(app):
+    @app.cli.command("blueprints")
+    def blueprints_command():
+        """List the controller Blueprints by domain package, with their URL prefix and number of routes."""
+        for package, name, prefix, routes in blueprint_table(app):
+            click.echo(f"{package:<11} {name:<22} {prefix:<26} {routes:>3} routes")
+
     @app.cli.group("jobs")
     def jobs_group():
         """Background jobs (UC-37..41): notification dispatch, reminders, slot generation, expiry, retention."""
