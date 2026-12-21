@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Audit log') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Audit log') }}</h1>
+    <p class="muted small">Read-only and append-only. {{ 'Your own actions.' if current_actor.is_doctor else "Actions by your clinic's admins, doctors and patients." }} Newest first, at most 200.</p>
+  </div>
+  <form method="GET" action="{{ url_for('ops.audit_log') }}" class="filters-status">
+    <select name="action" aria-label="Action">
+      <option value="">All actions</option>
+      {% for a in log.actions %}<option value="{{ a }}" {% if a == log.action %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-small" type="submit">Filter</button>
+  </form>
+</div>
+<section class="card table-scroll">
+  <table class="table">
+    <thead><tr><th>Timestamp</th><th>Actor</th><th>Role</th><th>Action</th><th>Target</th><th>Channel</th></tr></thead>
+    <tbody>
+    {% for e in log.rows %}
+      <tr><td class="small">{{ e.timestamp }}</td><td>{{ e.actor }}</td><td>{{ e.role.replace('_', ' ').title() }}</td>
+        <td><code>{{ e.action }}</code></td><td>{{ e.target }}</td>
+        <td class="small" title="request {{ e.request_id }}">{{ e.channel }}</td></tr>
+    {% else %}
+      <tr><td colspan="6" class="empty">No audit events.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

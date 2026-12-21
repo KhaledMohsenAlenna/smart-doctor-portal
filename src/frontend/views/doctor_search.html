@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Find a doctor{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Find a doctor</h1>
+  <span class="muted small">{{ doctors|length }} doctor{{ '' if doctors|length == 1 else 's' }} found</span>
+</div>
+
+<form method="GET" action="{{ url_for('booking.doctor_search') }}" class="card filters filters-3" role="search">
+  <div>
+    <label class="label" for="clinic_id">Clinic</label>
+    <select id="clinic_id" name="clinic_id">
+      <option value="">All clinics</option>
+      {% for clinic in filters.clinics %}
+      <option value="{{ clinic.clinic_id }}" {% if clinic.clinic_id == clinic_id %}selected{% endif %}>{{ clinic.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="label" for="specialty_id">Specialty</label>
+    <select id="specialty_id" name="specialty_id">
+      <option value="">All specialties</option>
+      {% for specialty in filters.specialties %}
+      <option value="{{ specialty.specialty_id }}" {% if specialty.specialty_id == specialty_id %}selected{% endif %}>{{ specialty.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label class="label" for="q">Doctor name</label>
+    <input id="q" name="q" value="{{ query }}" placeholder="e.g. Ahmed" maxlength="80">
+  </div>
+  <button class="btn btn-primary" type="submit">Search</button>
+</form>
+
+{% for doctor in doctors %}
+<article class="card doctor-card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">{{ doctor.full_name }}</h2>
+      <p class="muted small">{{ doctor.specialty }} · {{ doctor.clinic }}</p>
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('booking.doctor_slots', doctor_id=doctor.doctor_id) }}">See free times</a>
+  </div>
+  {% if doctor.bio %}<p>{{ doctor.bio }}</p>{% endif %}
+  <p class="small">
+    {% if doctor.next_slot %}Next free time: <strong>{{ doctor.next_slot.label }}</strong>
+    {% else %}<span class="muted">No free times at the moment.</span>{% endif %}
+  </p>
+</article>
+{% else %}
+<div class="card empty">No doctor matches these filters. Try another specialty or clinic.</div>
+{% endfor %}
+{% endblock %}

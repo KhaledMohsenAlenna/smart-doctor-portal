@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import review_button with context %}
+{% from "partials/assistant_tools.html" import staff_assistant with context %}
+{% from "partials/ai_status.html" import greeting_bubble, scope_badges, voice_script with context %}
+{% block title %}{{ t('Doctor AI copilot') }}{% endblock %}
+{% block content %}
+{% set doctor = schedule.doctor %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Doctor AI copilot') }}</h1>
+    <p class="muted small">{{ doctor.full_name }} · {{ doctor.clinic.name }} · times in {{ schedule.timezone }} · {{ t('only your own schedule is shown') }}</p>
+  </div>
+  {{ scope_badges(t('Own schedule')) }}
+</div>
+{{ greeting_bubble() }}
+{{ staff_assistant(assistant_result, "e.g. my schedule tomorrow · close my 14:00 slot · جدولي النهارده") }}
+
+<div class="two-columns wide-left">
+  <div class="stacked">
+    <!-- Schedule and notice delivery -->
+    <section class="card" aria-labelledby="schedule-title">
+      <div class="card-header">
+        <h2 class="card-title" id="schedule-title">{{ t('Schedule') }}</h2>
+        <form method="GET" action="{{ url_for('doctor_copilot.page') }}" class="filters-status">
+          <input type="date" name="date" value="{{ schedule.date }}" aria-label="Day">
+          <select name="status" aria-label="Status">
+            <option value="">All statuses</option>
+            {% for s in schedule.status_filters %}<option value="{{ s }}" {% if s == schedule.status %}selected{% endif %}>{{ s.replace('_', '-').title() }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-small" type="submit">Filter</button>
+        </form>
+      </div>
+      <div class="table-scroll">
+      <table class="table">
+        <thead><tr><th>Time</th><th>Patient</th><th>Status</th><th>Last notice</th><th class="actions">Actions</th></tr></thead>
+        <tbody>
+        {% for a in schedule.appointments %}
+          <tr>
+            <td>{{ a.start }} – {{ a.end }}</td>
+            <td>{{ a.patient_name }}</td>
+            <td><span class="badge status-{{ a.status|lower }}">{{ a.status.replace('_', '-').title() }}</span></td>
+            <td class="small">{{ a.notice or '—' }}</td>
+            <td class="actions">
+              <a class="btn btn-small" href="{{ url_for('doctor_copilot.page', date=schedule.date, status=schedule.status or None, brief=a.appointment_id) }}">Brief</a>
+              {% if a.can_request_reschedule %}
+                {{ review_button(url_for('doctor_copilot.reschedule_request', appointment_id=a.appointment_id, date=schedule.date), 'Ask to reschedule') }}
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="empty">No appointments match this day and status.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <p class="muted small">"Last notice" is the newest queued notification for the appointment and its delivery state. The schema has no separate patient-confirmation field.</p>
+    </section>
+
+    <!-- Slot management -->
+    <section class="card" aria-labelledby="slots-title">
+      <h2 class="card-title" id="slots-title">{{ t('Slot management') }} · {{ schedule.date }}</h2>
+      <p class="muted small">Every change opens a review page first; nothing is saved until you confirm. Booked slots cannot be closed here.</p>
+      <div class="table-scroll">
+      <table class="table">
+        <thead><tr><th>Time</th><th>Status</th><th class="actions">Actions</th></tr></thead>
+        <tbody>
+        {% for s in slots %}
+          <tr>
+            <td>{{ s.start }} – {{ s.end }}</td>
+            <td><span class="badge status-{{ s.status|lower }}">{{ s.status.title() }}</span></td>
+            <td class="actions">
+              {% if s.can_close %}{{ review_button(url_for('doctor_copilot.slot_action', slot_id=s.slot_id, action='close', date=schedule.date), 'Close', danger=True) }}
+              {% elif s.can_reopen %}{{ review_button(url_for('doctor_copilot.slot_action', slot_id=s.slot_id, action='reopen', date=schedule.date), 'Reopen') }}
+              {% else %}<span class="muted">—</span>{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="empty">No slots on this day. Generate slots in <a href="{{ url_for('doctor.workspace') }}">My workspace</a>.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="stacked">
+    <!-- Pre-visit brief -->
+    <section class="card" aria-labelledby="brief-title">
+      <h2 class="card-title" id="brief-title">{{ t('Pre-visit brief') }}</h2>
+      {% if brief %}
+        <p class="brief-name"><strong>{{ brief.patient_name }}</strong> · {{ brief.start }}
+          <span class="badge status-{{ brief.status|lower }}">{{ brief.status.replace('_', '-').title() }}</span></p>
+        <div class="brief-cards">
+          <div class="brief-card"><span class="kpi-label">{{ t('Last visit') }}</span><strong>{{ brief.last_visit or t('None with you') }}</strong></div>
+          <div class="brief-card"><span class="kpi-label">{{ t('Completed') }}</span><strong>{{ brief.past_counts.COMPLETED }}</strong></div>
+          <div class="brief-card"><span class="kpi-label">{{ t('No-shows') }}</span><strong>{{ brief.past_counts.NO_SHOW }}</strong></div>
+          <div class="brief-card"><span class="kpi-label">{{ t('Cancelled') }}</span><strong>{{ brief.past_counts.CANCELLED }}</strong></div>
+        </div>
+        {% if brief.flags %}
+          <ul class="flag-list">{% for flag in brief.flags %}<li>{{ flag }}</li>{% endfor %}</ul>
+        {% else %}
+          <p class="muted small">No no-show or conflict flags.</p>
+        {% endif %}
+        <p class="muted small">Built from appointment history only. The portal stores no diagnoses or clinical notes, so none are shown or inferred.</p>
+      {% else %}
+        <p class="muted small">Choose "Brief" next to an appointment.</p>
+      {% endif %}
+    </section>
+
+    <!-- Protocol lookup -->
+    <section class="card" aria-labelledby="lookup-title">
+      <h2 class="card-title" id="lookup-title">{{ t('Protocol lookup') }}</h2>
+      <form method="GET" action="{{ url_for('doctor_copilot.page') }}">
+        <input type="hidden" name="date" value="{{ schedule.date }}">
+        <label class="label" for="q">Search your clinic's published documents</label>
+        <div class="ask-row">
+          <input id="q" name="q" value="{{ question }}" maxlength="500" placeholder="e.g. late arrival policy" data-dictate>
+          <button class="btn btn-primary" type="submit">Search</button>
+        </div>
+      </form>
+      {% if lookup %}
+        {% if not lookup.verified %}
+          <div class="banner banner-warning spaced" role="status"><strong>{{ t('Not verified in documents') }}.</strong>
+            No passage reaches the minimum score ({{ lookup.min_score }}). Do not rely on the passages below.</div>
+        {% endif %}
+        <div class="spaced">
+        {% for p in lookup.passages %}
+          <div class="passage {{ '' if p.verified else 'unverified' }}">
+            <span class="chip">{{ p.source }}</span>
+            <span class="badge {{ 'badge-verified' if p.verified else 'badge-unverified' }}">{{ 'Cited source' if p.verified else t('Not verified in documents') }}</span>
+            <span class="muted small">score {{ p.score }}</span>
+            <p>{{ p.text }}</p>
+          </div>
+        {% else %}
+          <p class="muted small">No document mentions these words.</p>
+        {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}{{ voice_script() }}{% endblock %}

@@ -27,7 +27,9 @@ class ChatSession(Base):
         return self.status != ChatStatus.CLOSED and not self.is_expired(now)
 
     def accepts_assistant_answers(self, now):
-        return self.status == ChatStatus.ACTIVE and not self.is_expired(now)
+        # a staff ticket no longer locks the chat: the assistant keeps answering while the ticket is open
+        # (HANDOFF is still accepted for sessions stored by older versions)
+        return self.status != ChatStatus.CLOSED and not self.is_expired(now)
 
     def mark_handoff(self):
         if self.status != ChatStatus.ACTIVE:
@@ -88,3 +90,13 @@ class HandoffRequest(Base):
         if self.status != HandoffStatus.ASSIGNED:
             raise InvalidStateException("Only an ASSIGNED handoff can be resolved.")
         self.status = HandoffStatus.RESOLVED
+
+    def is_open(self):
+        return self.status != HandoffStatus.RESOLVED
+
+    def reopen(self):
+        """A new escalation in a chat whose earlier ticket was resolved: the same ticket goes back to the queue."""
+        if self.status != HandoffStatus.RESOLVED:
+            raise InvalidStateException("Only a resolved handoff can be reopened.")
+        self.status = HandoffStatus.OPEN
+        self.assigned_to = None

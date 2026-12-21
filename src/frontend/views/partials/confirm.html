@@ -1,0 +1,33 @@
+{#- Phase 5 confirmation component. Every write button is step 1 of a two-step flow:
+    it posts WITHOUT a confirm_token, the server answers with a review page and writes nothing.
+    Only the review page (confirm_action.html) carries the signed token that performs the write. -#}
+{% macro review_button(action_url, label, danger=False, fields=None) %}
+<form method="POST" action="{{ action_url }}" class="inline-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for name, value in (fields or {}).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button class="btn btn-small {{ 'btn-danger' if danger else '' }}" type="submit">{{ label }}…</button>
+</form>
+{% endmacro %}
+
+{% macro confirm_form(preview, submit_url, back_url, token, reply_field=None, password_field=None) %}
+<form method="POST" action="{{ submit_url }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="confirm_token" value="{{ token }}">
+  {% if reply_field %}
+  <label class="label" for="{{ reply_field }}">Reply to send (edit before approving)</label>
+  <textarea id="{{ reply_field }}" name="{{ reply_field }}" rows="6" maxlength="2000" required data-dictate>{{ preview.draft_text }}</textarea>
+  {% if preview.draft_sources %}<p class="sources">Draft sources: {% for s in preview.draft_sources %}<span class="chip">{{ s }}</span> {% endfor %}</p>
+  {% elif not preview.escalate %}<p class="muted small">No draft: the approved documents do not answer this question.</p>{% endif %}
+  {% endif %}
+  {% if password_field %}
+  <label class="label" for="{{ password_field }}">{{ t('Temporary password for the new account') }}</label>
+  <input id="{{ password_field }}" name="{{ password_field }}" type="password" minlength="8" maxlength="128" required
+         autocomplete="new-password">
+  <p class="muted small">{{ t('Share it with the doctor privately. It is not stored in the chat or shown again.') }}</p>
+  {% endif %}
+  <div class="button-row">
+    <a class="btn" href="{{ back_url }}">{{ t('Cancel') }}</a>
+    <button class="btn btn-primary" type="submit">{{ t('Confirm') }}</button>
+  </div>
+</form>
+{% endmacro %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import review_button with context %}
+{% from "partials/ai_status.html" import scope_badges, storage_badges with context %}
+{% block title %}{{ t('Operations') }}{% endblock %}
+{% macro pct(value) %}{{ '—' if value is none else value ~ '%' }}{% endmacro %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ t('Multi-clinic operations console') }}</h1>
+    <p class="muted small">{{ t('Shows the clinics you manage. Every change opens a review page first.') }}</p>
+  </div>
+  <div class="header-badges">{{ scope_badges(t('Your clinic')) }}{{ storage_badges() }}</div>
+</div>
+
+{% set k = overview[0] if overview else None %}
+{% if k %}
+<section class="kpi-strip" aria-label="{{ t('Key figures') }}">
+  <div class="kpi"><span class="kpi-label">{{ t('Occupancy (next 7 days)') }}</span><strong>{{ pct(k.occupancy) }}</strong><span class="muted small">{{ k.booked_slots }} / {{ k.booked_slots + k.open_slots }} {{ t('slots booked') }}</span></div>
+  <div class="kpi"><span class="kpi-label">{{ t('Cancellations (30 days)') }}</span><strong>{{ k.cancelled }}</strong><span class="muted small">{{ pct(k.cancel_rate) }}</span></div>
+  <div class="kpi"><span class="kpi-label">{{ t('No-shows (30 days)') }}</span><strong>{{ k.no_show }}</strong><span class="muted small">{{ pct(k.no_show_rate) }}</span></div>
+  <div class="kpi"><span class="kpi-label">{{ t('Wait-time delta') }}</span><strong>{{ t(k.wait_time_delta) }}</strong><span class="muted small">{{ t('No check-in times are stored') }}</span></div>
+</section>
+{% endif %}
+
+<!-- Overview -->
+<section class="card" aria-labelledby="overview-title">
+  <h2 class="card-title" id="overview-title">{{ t('Clinic overview') }}</h2>
+  <div class="table-scroll">
+  <table class="table">
+    <thead><tr><th>Clinic</th><th>Doctors</th><th>Appointments (30 days)</th><th>Cancellations</th><th>No-shows</th><th>Occupancy (next 7 days)</th><th>Wait-time delta</th></tr></thead>
+    <tbody>
+    {% for c in overview %}
+      <tr>
+        <td>{{ c.name }} <span class="muted small">{{ c.timezone }}</span>{% if not c.is_active %} <span class="badge badge-muted">Inactive</span>{% endif %}</td>
+        <td>{{ c.doctors }}</td>
+        <td>{{ c.appointments }} <span class="muted small">({{ c.completed }} completed)</span></td>
+        <td>{{ c.cancelled }} <span class="muted small">{{ pct(c.cancel_rate) }}</span></td>
+        <td>{{ c.no_show }} <span class="muted small">{{ pct(c.no_show_rate) }}</span></td>
+        <td>{{ pct(c.occupancy) }} <span class="muted small">{{ c.booked_slots }} booked / {{ c.open_slots }} open</span></td>
+        <td><span class="badge badge-muted" title="The schema stores no check-in times">{{ c.wait_time_delta }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="two-columns spaced">
+  <!-- Catalog pre-checks -->
+  <section class="card" aria-labelledby="catalog-title">
+    <h2 class="card-title" id="catalog-title">{{ t('Catalog pre-checks') }}</h2>
+    <p class="muted small">Add clinics, specialties and doctors on <a href="{{ url_for('clinic_admin.setup') }}">Clinics &amp; doctors</a>.
+      Assigning shifts for a doctor is not available to admins yet: doctors set their own working hours.</p>
+    <form method="GET" action="{{ url_for('admin_ops.ops_page') }}" class="filters-status">
+      <select name="specialty_id" aria-label="Specialty">
+        {% for s in specialties %}<option value="{{ s.specialty_id }}" {% if precheck and precheck.specialty == s.name %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-small" type="submit">Check specialty deactivation</button>
+    </form>
+    {% if precheck %}
+      <div class="spaced">
+        {% if precheck.warning %}<div class="banner banner-warning" role="note">{{ precheck.warning }}</div>
+        {% else %}<div class="banner banner-info" role="status">No upcoming booked appointments depend on {{ precheck.specialty }} in your clinic.</div>{% endif %}
+        <div class="banner banner-info" role="note">{{ precheck.gap }}</div>
+        <table class="table">
+          <thead><tr><th>Doctor</th><th>Upcoming booked</th><th class="actions">Action</th></tr></thead>
+          <tbody>
+          {% for d in precheck.doctors %}
+            <tr><td>{{ d.full_name }}{% if not d.is_active %} <span class="badge badge-muted">Inactive</span>{% endif %}</td><td>{{ d.future_booked }}</td>
+              <td class="actions">{% if d.is_active %}{{ review_button(url_for('admin_ops.deactivate_doctor', doctor_id=d.doctor_id), 'Deactivate', danger=True) }}{% else %}—{% endif %}</td></tr>
+          {% else %}
+            <tr><td colspan="3" class="empty">No doctor in your clinic has this specialty.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Sudden absence and waitlist -->
+  <section class="card" aria-labelledby="absence-title">
+    <h2 class="card-title" id="absence-title">{{ t('Sudden absence and waitlist') }}</h2>
+    <form method="GET" action="{{ url_for('admin_ops.ops_page') }}" class="filters-status">
+      <select name="absence_doctor" aria-label="Doctor">
+        {% for d in doctors %}<option value="{{ d.doctor_id }}" {% if absence and absence.doctor_id == d.doctor_id %}selected{% endif %}>{{ d.full_name }}</option>{% endfor %}
+      </select>
+      <input type="date" name="absence_date" value="{{ absence.date if absence else '' }}" aria-label="Date">
+      <button class="btn btn-small" type="submit">Preview</button>
+    </form>
+    {% if absence %}
+      <table class="table spaced">
+        <thead><tr><th>Time</th><th>Patient</th><th>Suggested colleague</th></tr></thead>
+        <tbody>
+        {% for r in absence.rows %}
+          <tr><td>{{ r.time }}</td><td>{{ r.patient_name }}</td><td class="small">{{ r.suggestion }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" class="empty">No upcoming booked appointments for {{ absence.doctor }} on {{ absence.date }}.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if absence.rows %}
+        <div class="button-row">{{ review_button(url_for('admin_ops.absence_notice', doctor_id=absence.doctor_id), 'Notify these patients', fields={'date': absence.date}) }}</div>
+      {% endif %}
+      <p class="muted small">Suggestions only: appointments are never moved without the patient.</p>
+      <div class="banner banner-info" role="note">Waitlist: {{ t('Not configured') }}. {{ absence.waitlist }}</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

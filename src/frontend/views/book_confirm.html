@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Confirm appointment{% endblock %}
+{% block content %}
+<section class="card narrow" aria-labelledby="confirm-title">
+  <h1 class="page-title" id="confirm-title">Confirm appointment</h1>
+  <dl class="details">
+    <dt>Doctor</dt><dd>{{ data.doctor.full_name }}</dd>
+    <dt>Specialty</dt><dd>{{ data.doctor.specialty }}</dd>
+    <dt>Clinic</dt><dd>{{ data.doctor.clinic }}</dd>
+    <dt>Time</dt><dd>{{ data.slot.label }} ({{ data.doctor.timezone }})</dd>
+  </dl>
+  <form method="POST" action="{{ url_for('booking.book', slot_id=data.slot.slot_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="button-row">
+      <a class="btn" href="{{ url_for('booking.doctor_slots', doctor_id=data.doctor.doctor_id) }}">Choose another time</a>
+      <button class="btn btn-primary" type="submit">Confirm appointment</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

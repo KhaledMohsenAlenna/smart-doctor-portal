@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Reschedule{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('booking.my_appointments') }}" class="muted small">&larr; My appointments</a></p>
+<section class="card" aria-labelledby="reschedule-title">
+  <h1 class="page-title" id="reschedule-title">Reschedule appointment</h1>
+  <p class="muted small">Current time: <strong>{{ appointment.label }}</strong> with {{ appointment.doctor }}.
+    The old time is released only when the new one is confirmed.</p>
+  <form method="POST" action="{{ url_for('booking.reschedule', appointment_id=appointment.appointment_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for day in data.days %}
+    <h3 class="small-title">{{ day.label }}</h3>
+    <div class="slot-list">
+      {% for slot in day.slots %}
+      <label class="slot slot-choice"><input type="radio" name="slot_id" value="{{ slot.slot_id }}" required> {{ slot.time }}</label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="empty">This doctor has no other free time right now.</p>
+    {% endfor %}
+    {% if data.days %}
+    <div class="button-row"><button class="btn btn-primary" type="submit">Move my appointment</button></div>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}
