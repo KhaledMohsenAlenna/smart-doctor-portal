@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Create account{% endblock %}
+{% block content %}
+<section class="card narrow" aria-labelledby="register-title">
+  <h1 class="page-title" id="register-title">Create a patient account</h1>
+  <p class="muted small">Doctor and staff accounts are created by the clinic administration.</p>
+  {% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+  <form method="POST" action="{{ url_for('auth.register') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="label" for="full_name">Full name</label>
+    <input id="full_name" name="full_name" value="{{ form.full_name or '' }}" maxlength="120" required autofocus>
+    <label class="label" for="email">Email</label>
+    <input type="email" id="email" name="email" value="{{ form.email or '' }}" autocomplete="username" required>
+    <label class="label" for="phone">Phone (optional)</label>
+    <input type="tel" id="phone" name="phone" value="{{ form.phone or '' }}" placeholder="+201001234567">
+    <div class="field-row">
+      <div>
+        <label class="label" for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div>
+        <label class="label" for="confirm_password">Repeat password</label>
+        <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
+      </div>
+    </div>
+    <p class="muted small">At least 8 characters with letters and numbers.</p>
+    <button class="btn btn-primary btn-block" type="submit">Create account</button>
+  </form>
+  <p class="muted small center">Already registered? <a href="{{ url_for('auth.login') }}">Log in</a></p>
+</section>
+{% endblock %}
