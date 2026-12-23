@@ -65,17 +65,25 @@ def mask(address):
 
 
 class ConsoleSender:
-    """Development / tests: logs a line and keeps the last messages in memory (outbox). Prints the body so a developer
-    can click a verification link; never configure it in production."""
+    """Development / tests: logs a line and keeps the last messages in memory (outbox).
 
-    def __init__(self, channel, keep=200):
+    reveal=True (only FLASK_CONFIG=development with DEBUG) prints the body so a developer can click a verification
+    link. Everywhere else the log line carries the channel, the masked recipient, the subject and the body length
+    only: never a one-time code, a sign-in / reset link or health details."""
+
+    def __init__(self, channel, keep=200, reveal=False):
         self.channel = channel
         self.outbox = deque(maxlen=keep)
+        self.reveal = reveal
 
     def send(self, message):
         self.outbox.append(message)
-        logger.info("notify_console channel=%s to=%s subject=%r\n%s", message.channel.value, mask(message.to),
-                    message.subject, message.body)
+        if self.reveal:
+            logger.info("notify_console channel=%s to=%s subject=%r\n%s", message.channel.value, mask(message.to),
+                        message.subject, message.body)
+        else:
+            logger.info("notify_console channel=%s to=%s subject=%r body_chars=%d (body redacted)",
+                        message.channel.value, mask(message.to), message.subject, len(message.body or ""))
         return "console"
 
 
@@ -166,7 +174,10 @@ def _build(channel, backend, config):
     backend = (backend or "none").strip().lower()
     timeout = config.get("NOTIFY_TIMEOUT_SECONDS", 10)
     if backend == "console":
-        return ConsoleSender(channel)
+        reveal = bool(config.get("DEBUG")) and config.get("CONFIG_NAME") == "development"
+        if config.get("CONFIG_NAME") == "production":
+            logger.warning("notify_console_in_production channel=%s (messages are NOT delivered)", channel.value)
+        return ConsoleSender(channel, reveal=reveal)
     if channel == Channel.EMAIL and backend == "smtp" and config.get("SMTP_HOST"):
         return SmtpSender(config["SMTP_HOST"], config.get("SMTP_PORT", 587), config.get("SMTP_USERNAME"),
                           config.get("SMTP_PASSWORD"), config.get("SMTP_FROM"), config.get("SMTP_SECURITY"), timeout)

@@ -4,6 +4,8 @@
  * SpeechRecognition. Text-to-speech: server (/api/v1/voice/speak: ElevenLabs -> OpenAI), else speechSynthesis.
  * Every failure ends in a visible message; the page and its typed forms keep working without this script.
  * Voice never writes anything by itself: it fills an input or asks the assistant a question.
+ * Privacy (config.local_only, PDPL kill switch): no server engines and no browser SpeechRecognition (Chrome sends
+ * the audio to Google); reading aloud uses on-device voices only (SpeechSynthesisVoice.localService).
  */
 (function () {
   'use strict';
@@ -18,6 +20,9 @@
   function lang() { return isArabic() ? 'ar' : 'en'; }
   function locale() { return isArabic() ? 'ar-EG' : 'en-US'; }
   function tr(en, ar) { return isArabic() ? ar : en; }
+  var LOCAL_ONLY_MSG = ['Voice input is turned off by the privacy settings. Please type instead.',
+    'الإدخال الصوتي متوقف بسبب إعدادات الخصوصية. من فضلك اكتب.'];
+  function localOnly(config) { return !!(config && config.local_only); }
   function canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
 
   function VoiceError(message, fallback) { this.message = message; this.fallback = fallback; }
@@ -219,6 +224,7 @@
       button.classList.add('recording');
       button.setAttribute('aria-pressed', 'true');
       voiceConfig().then(function (config) {
+        if (localOnly(config)) { throw new VoiceError(tr(LOCAL_ONLY_MSG[0], LOCAL_ONLY_MSG[1])); }
         var server = config && config.stt && config.stt.server && canRecord() && !useBrowser;
         if (!server) { return runBrowser(); }
         return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
@@ -267,7 +273,11 @@
         if (!window.speechSynthesis) { resolve('unavailable'); return; }
         var utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = textLang === 'ar' ? 'ar-EG' : 'en-US';
-        var voice = speechSynthesis.getVoices().filter(function (v) { return v.lang && v.lang.indexOf(textLang) === 0; })[0];
+        var voices = speechSynthesis.getVoices().filter(function (v) {
+          return v.lang && v.lang.indexOf(textLang) === 0 && (!localOnly(cfg) || v.localService);
+        });
+        if (localOnly(cfg) && !voices.length) { resolve('unavailable'); return; }  // never a cloud voice
+        var voice = voices[0];
         if (voice) { utterance.voice = voice; }
         var unwatch = function () {};
         utterance.onstart = function () {
@@ -524,6 +534,7 @@
       idleRounds = 0;
       voiceConfig().then(function (config) {
         cfg = config;
+        if (localOnly(config)) { throw new VoiceError(tr(LOCAL_ONLY_MSG[0], LOCAL_ONLY_MSG[1])); }
         var serverStt = config && config.stt && config.stt.server && canRecord();
         if (!serverStt && !Recognition) {
           throw new VoiceError(tr('Voice input is not supported in this browser. Please type instead.', 'المتصفح لا يدعم الإدخال الصوتي. من فضلك اكتب.'));

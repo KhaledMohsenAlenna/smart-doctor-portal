@@ -40,14 +40,15 @@ ROLE_HOME_ENDPOINTS = {
 NAVIGATION = {
     Role.PATIENT: (("chat.dashboard", "My dashboard"), ("booking.doctor_search", "Find a doctor"),
                    ("booking.my_appointments", "My appointments"), ("family.page", "Family & waitlist"),
-                   ("support.contact_page", "Contact admin")),
+                   ("privacy.account", "Privacy & data"), ("support.contact_page", "Contact admin")),
     Role.DOCTOR: (("doctor.workspace", "My workspace"), ("doctor_copilot.page", "AI copilot"),
                   ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
                   ("support.contact_page", "Contact admin")),
     Role.CLINIC_ADMIN: (("knowledge_admin.admin_page", "Knowledge base"), ("clinic_admin.setup", "Clinics & doctors"),
                         ("admin_ops.ops_page", "Operations"), ("admin_ops.copilot_page", "AI copilot"),
                         ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
-                        ("insurance.admin_page", "Insurance"), ("support.contact_page", "Contact admin")),
+                        ("insurance.admin_page", "Insurance"), ("privacy.admin_page", "Privacy & AI"),
+                        ("support.contact_page", "Contact admin")),
     Role.SUPPORT: (("reception.console", "Reception"), ("reception.new_booking", "Book for a patient"),
                    ("support.contact_page", "Contact admin")),
 }
@@ -129,6 +130,7 @@ class Config:
             "RATE_LIMIT_ENABLED": _env_bool("RATE_LIMIT_ENABLED", True),
             "RATE_LIMIT_BACKEND": _env("RATE_LIMIT_BACKEND", "memory"),   # memory | redis
             "REDIS_URL": _env("REDIS_URL"),
+            "RATE_LIMIT_ALLOW_MEMORY": _env_bool("RATE_LIMIT_ALLOW_MEMORY", False),  # production escape hatch
             # notifications (adapters/notify.py): console | smtp | none, console | twilio | none, console | twilio | meta | none
             "NOTIFY_EMAIL_BACKEND": _env("NOTIFY_EMAIL_BACKEND", "console"),
             "NOTIFY_SMS_BACKEND": _env("NOTIFY_SMS_BACKEND", "console"),
@@ -148,6 +150,11 @@ class Config:
             "WHATSAPP_PHONE_NUMBER_ID": _env("WHATSAPP_PHONE_NUMBER_ID"),
             "NOTIFY_TIMEOUT_SECONDS": int(_env("NOTIFY_TIMEOUT_SECONDS", 10)),
             "WAITLIST_OFFER_MINUTES": int(_env("WAITLIST_OFFER_MINUTES", 30)),
+            # PDPL 151/2020 (services/privacy_service.py)
+            "EXTERNAL_AI_ENABLED": _env_bool("EXTERNAL_AI_ENABLED", True),   # false = no LLM/STT/TTS call at all
+            "PRIVACY_NOTICE_VERSION": _env("PRIVACY_NOTICE_VERSION"),          # empty = the version in the code
+            "PRIVACY_CONTROLLER_NAME": _env("PRIVACY_CONTROLLER_NAME", "ClinicCare"),
+            "PRIVACY_CONTACT_EMAIL": _env("PRIVACY_CONTACT_EMAIL"),
             "TTS_VOICE_EN": _env("TTS_VOICE_EN", "en-US-AriaNeural"),  # not read by any engine (legacy edge-tts names)
             "TTS_VOICE_AR": _env("TTS_VOICE_AR", "ar-EG-SalmaNeural"),
         }
@@ -360,6 +367,16 @@ def system_status(app):
     }
 
 
+def _worker_state(app):
+    from .services.worker_health import WorkerHealth
+
+    try:
+        return WorkerHealth(app.extensions["database"]).status()
+    except Exception:  # noqa: BLE001 - the health route itself must answer
+        logger.exception("worker_health_failed")
+        return {"state": "unknown", "workers": []}
+
+
 def session_display_name():
     return session.get("display_name")
 
@@ -390,7 +407,22 @@ def _register_core_routes(app):
 
     @app.get("/api/v1/health")
     def health():
-        return jsonify({"status": "ok", "config": app.config["CONFIG_NAME"]})
+        """Liveness of the web process (always 200 while it serves) plus the worker's state, for dashboards."""
+        return jsonify({"status": "ok", "config": app.config["CONFIG_NAME"], "worker": _worker_state(app)["state"]})
+
+    @app.get("/api/v1/health/worker")
+    def health_worker():
+        """200 when a background worker beat recently and its passes succeed; 503 (stale/failing/missing) otherwise.
+        Point an uptime monitor here: reminders and notifications stop silently when the worker dies."""
+        status = _worker_state(app)
+        body = {"status": status["state"], "workers": [
+            {key: worker[key] for key in ("state", "seconds_since_beat", "seconds_since_success", "passes",
+                                           "failures")} for worker in status["workers"]]}
+        response = jsonify(body)
+        response.status_code = 200 if status["state"] == "ok" else 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
 
 def create_app(config_name=None, overrides=None):
     load_environment()

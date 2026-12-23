@@ -12,6 +12,14 @@
   <div class="header-badges">{{ scope_badges(t('Your clinic')) }}{{ storage_badges() }}</div>
 </div>
 
+{% set wstate = worker.state %}
+<div class="banner {{ 'banner-success' if wstate == 'ok' else 'banner-error' }} list-row" role="status" id="worker-health">
+  <span><span class="status-dot {{ 'status-ok' if wstate == 'ok' else 'status-bad' }}" aria-hidden="true"></span>
+    <strong>{{ t('Background worker') }}:</strong>
+    {% if wstate == 'ok' %}{{ t('running') }}{% elif wstate == 'failing' %}{{ t('running but every pass fails: reminders and messages are not going out') }}{% elif wstate == 'stale' %}{{ t('stopped: no heartbeat recently, reminders and messages are not going out') }}{% elif wstate == 'missing' %}{{ t('never started: reminders and messages are not going out') }}{% else %}{{ t('unknown') }}{% endif %}</span>
+  {% if worker.workers %}<span class="muted small">{{ t('Last heartbeat') }}: {{ worker.workers[0].seconds_since_beat }} {{ t('seconds ago') }}{% if worker.workers[0].last_error %} · {{ worker.workers[0].last_error }}{% endif %}</span>{% endif %}
+</div>
+
 {% set k = overview[0] if overview else None %}
 {% if k %}
 <section class="kpi-strip" aria-label="{{ t('Key figures') }}">

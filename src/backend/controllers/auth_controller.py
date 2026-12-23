@@ -94,7 +94,8 @@ def register():
     form, error, status = {}, None, 200
     if request.method == "POST":
         form = {key: request.form.get(key, "") for key in ("full_name", "email", "phone", "password",
-                                                            "confirm_password")}
+                                                            "confirm_password", "accept_privacy",
+                                                            "accept_health_data", "accept_external_ai")}
         try:
             rate_limit.check(rate_limit.REGISTER_IP)
             identity = _service().register_patient({**form, "language": current_language()})
@@ -119,8 +120,14 @@ def logout():
     return redirect(url_for("auth.login"))
 
 
+@auth_bp.get("/verify-email")
+def verify_email_link():
+    """Links carry the token in the query string, so it never appears in access logs (gunicorn logs the path only)."""
+    return verify_email(request.args.get("token", "")[:128])
+
+
 @auth_bp.get("/verify-email/<token>")
-def verify_email(token):
+def verify_email(token):  # links mailed by older versions
     try:
         _accounts().verify_email(token)
     except DomainException as failure:
@@ -163,8 +170,14 @@ def forgot_password():
                            sent_message=RESET_SENT), status
 
 
+@auth_bp.route("/reset-password", methods=["GET", "POST"])
+def reset_password_link():
+    """Token in the query string (kept out of access logs); the form posts back to the same URL."""
+    return reset_password(request.args.get("token", "")[:128])
+
+
 @auth_bp.route("/reset-password/<token>", methods=["GET", "POST"])
-def reset_password(token):
+def reset_password(token):  # links mailed by older versions
     accounts = _accounts()
     if request.method == "GET":
         valid = accounts.reset_token_is_valid(token)

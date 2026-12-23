@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import review_button with context %}
+{% block title %}{{ t('Privacy & data') }}{% endblock %}
+{% block content %}
+<h1 class="page-title">{{ t('Privacy & data') }}</h1>
+{% if not has_required %}
+<div class="banner banner-warning" role="note">{{ t('You have not accepted the current privacy notice, so booking and the assistant are paused.') }}
+  <a href="{{ url_for('privacy.consent') }}">{{ t('Review it now') }}</a></div>
+{% endif %}
+
+<section class="card" aria-labelledby="ai-title">
+  <h2 class="card-title" id="ai-title">{{ t('Outside AI providers') }}</h2>
+  {% if not ai_available %}
+  <p>{{ t('The clinic has turned outside AI off. The assistant answers only from the clinic\'s approved documents, and voice is off.') }}</p>
+  {% else %}
+  <p>{{ t('When on, your questions (and voice recordings) may be sent to outside AI providers, possibly outside Egypt, to write answers. When off, the assistant quotes the clinic\'s approved documents and voice is off.') }}</p>
+  {% endif %}
+  <p><strong>{{ t('Your choice') }}:</strong>
+    {% if ai_opt_in %}<span class="badge badge-success">{{ t('On') }}</span>{% else %}<span class="badge badge-muted">{{ t('Off') }}</span>{% endif %}</p>
+  <form method="POST" action="{{ url_for('privacy.set_ai') }}" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="external_ai" value="{{ 'no' if ai_opt_in else 'yes' }}">
+    <button class="btn" type="submit">{{ t('Turn off') if ai_opt_in else t('Turn on') }}</button>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="export-title">
+  <h2 class="card-title" id="export-title">{{ t('Download my data') }}</h2>
+  <p>{{ t('A JSON file with your profile, family members, appointments, notifications, assistant chats, waitlist and consent history.') }}</p>
+  <form method="POST" action="{{ url_for('privacy.export') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="label" for="export-password">{{ t('Your password') }}</label>
+    <input type="password" id="export-password" name="password" autocomplete="current-password" maxlength="128" required>
+    <button class="btn btn-primary" type="submit">{{ t('Download my data') }}</button>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="history-title">
+  <h2 class="card-title" id="history-title">{{ t('Consent history') }}</h2>
+  {% if history %}
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('When') }}</th><th scope="col">{{ t('What') }}</th><th scope="col">{{ t('Decision') }}</th><th scope="col">{{ t('Version') }}</th><th scope="col">{{ t('How') }}</th></tr></thead>
+    <tbody>
+    {% for row in history %}
+      <tr><td dir="ltr">{{ row.recorded_at_label }}</td><td>{{ t(row.purpose) }}</td>
+        <td>{% if row.granted %}<span class="badge badge-success">{{ t('Agreed') }}</span>{% else %}<span class="badge badge-muted">{{ t('Not agreed') }}</span>{% endif %}</td>
+        <td>{{ row.version }}</td><td>{{ t(row.method) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">{{ t('No decisions recorded yet.') }}</p>{% endif %}
+  <p class="small"><a href="{{ url_for('privacy.notice') }}">{{ t('Read the privacy notice') }}</a></p>
+</section>
+
+<section class="card danger-zone" aria-labelledby="delete-title">
+  <h2 class="card-title" id="delete-title">{{ t('Delete my account') }}</h2>
+  <p>{{ t('Your name, phone, e-mail, family members and chats are deleted and upcoming appointments are cancelled. The clinic keeps de-identified visit records.') }}</p>
+  {{ review_button(url_for('privacy.delete'), t('Delete my account'), danger=True) }}
+</section>
+{% endblock %}

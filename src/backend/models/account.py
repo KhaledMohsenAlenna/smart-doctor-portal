@@ -25,6 +25,7 @@ class User(Base):
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     preferred_language: Mapped[str] = mapped_column(String(2), nullable=False, default="en")
+    erased_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
 
     MAX_FAILED_LOGINS = 5
     LOCK_MINUTES = 15

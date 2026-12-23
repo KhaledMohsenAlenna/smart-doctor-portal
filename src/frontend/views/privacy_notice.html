@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{#- Privacy notice under Egypt's Personal Data Protection Law (Law 151 of 2020) and its Executive Regulations.
+    Have legal counsel review this text (and the clinic's licence / DPO status with the Personal Data Protection
+    Center) before going live. Bump PRIVACY_NOTICE_VERSION when the meaning changes: every patient accepts again. -#}
+{% block title %}{{ 'سياسة الخصوصية' if notice_lang == 'ar' else 'Privacy notice' }}{% endblock %}
+{% block content %}
+<article class="card prose" lang="{{ notice_lang }}" dir="{{ 'rtl' if notice_lang == 'ar' else 'ltr' }}"
+         aria-labelledby="notice-title">
+  {% if notice_lang == 'ar' %}
+  <p class="small"><a href="{{ url_for('privacy.notice', lang='en') }}" lang="en" hreflang="en">Read in English</a></p>
+  <h1 class="page-title" id="notice-title">إشعار الخصوصية وحماية البيانات الشخصية</h1>
+  <p class="muted small">الإصدار {{ version }} — وفقًا لقانون حماية البيانات الشخصية المصري رقم 151 لسنة 2020.</p>
+
+  <h2>من نحن</h2>
+  <p>{{ controller }} هي الجهة المسؤولة عن معالجة بياناتك في بوابة المواعيد هذه.
+    {% if contact %}للتواصل بخصوص الخصوصية: <a href="mailto:{{ contact }}" dir="ltr">{{ contact }}</a>.{% endif %}</p>
+
+  <h2>البيانات التي نجمعها</h2>
+  <ul>
+    <li>بيانات الهوية والتواصل: الاسم، رقم الموبايل، البريد الإلكتروني، اللغة المفضلة.</li>
+    <li>بيانات صحية (بيانات حساسة): المواعيد، الطبيب والتخصص، حالة الزيارة، وما تكتبه للمساعد.</li>
+    <li>بيانات أفراد الأسرة الذين تحجز لهم (الاسم وصلة القرابة وتاريخ الميلاد إن أدخلته).</li>
+    <li>بيانات تقنية للأمان: عنوان IP، نوع المتصفح، وسجل العمليات (تسجيل الدخول والتغييرات).</li>
+  </ul>
+
+  <h2>لماذا نستخدمها</h2>
+  <ul>
+    <li>لحجز مواعيدك وإدارتها وتذكيرك بها، ولتمكين الاستقبال والأطباء من خدمتك.</li>
+    <li>نعالج البيانات الصحية فقط بموافقتك الصريحة التي تعطيها عند التسجيل، أو حين يلزم القانون ذلك.</li>
+    <li>لحماية الحسابات ومنع إساءة الاستخدام والوفاء بالتزاماتنا القانونية.</li>
+  </ul>
+
+  <h2>الذكاء الاصطناعي الخارجي (اختياري)</h2>
+  <p>يمكن للمساعد الاستعانة بمزودي ذكاء اصطناعي خارجيين (لكتابة الإجابة أو تحويل الصوت إلى نص والعكس)، وقد تكون خوادمهم
+    خارج مصر. لا يحدث ذلك إلا إذا وافقت أنت ووافقت العيادة. بدون موافقتك يجيب المساعد من مستندات العيادة المعتمدة فقط،
+    ويُطفأ الصوت عبر الخادم. يمكنك تغيير اختيارك في أي وقت من صفحة «الخصوصية وبياناتي».</p>
+
+  <h2>من يتلقى بياناتك</h2>
+  <ul>
+    <li>العيادة وأطباؤها وموظفو الاستقبال، كلٌّ في حدود عمله.</li>
+    <li>مزودو الرسائل (البريد الإلكتروني، الرسائل القصيرة، واتساب عبر Meta أو Twilio) لإرسال التأكيدات والتذكيرات؛
+      يتلقون رقمك ونص الرسالة فقط.</li>
+    <li>مزودو الاستضافة والنسخ الاحتياطي بموجب عقود تحمي البيانات.</li>
+  </ul>
+
+  <h2>مدة الاحتفاظ</h2>
+  <ul>
+    <li>محادثات المساعد تُحذف تلقائيًا بعد {{ retention_days }} يومًا.</li>
+    <li>بيانات حسابك تبقى ما دام الحساب قائمًا. عند حذف الحساب تُمحى بيانات هويتك، وتحتفظ العيادة بسجلات زيارات
+      مجهولة الهوية (التاريخ والطبيب والحالة) للسجلات الطبية والمالية.</li>
+    <li>سجلات الأمان تُحفظ للمدة اللازمة لحماية النظام والتحقيق في الحوادث.</li>
+  </ul>
+
+  <h2>حقوقك</h2>
+  <ul>
+    <li>معرفة البيانات المحفوظة عنك والحصول على نسخة منها (تنزيل بياناتي).</li>
+    <li>تصحيح بياناتك، وسحب موافقتك على الذكاء الاصطناعي الخارجي في أي وقت.</li>
+    <li>حذف حسابك وبياناتك الشخصية، والاعتراض على المعالجة.</li>
+    <li>تقديم شكوى إلى مركز حماية البيانات الشخصية في مصر.</li>
+  </ul>
+  {% if current_actor and current_actor.role.value == 'PATIENT' %}
+  <p><a class="btn" href="{{ url_for('privacy.account') }}">الخصوصية وبياناتي</a></p>
+  {% endif %}
+
+  <h2>الأمان</h2>
+  <p>نستخدم اتصالًا مشفرًا، وكلمات مرور مشفرة، وجلسات يمكن إنهاؤها، وصلاحيات حسب الدور، وسجل تدقيق لا يمكن تعديله،
+    ونسخًا احتياطية مشفرة تُختبر استعادتها دوريًا. سنبلغك ونبلغ المركز بأي خرق جسيم وفق القانون.</p>
+  {% else %}
+  <p class="small"><a href="{{ url_for('privacy.notice', lang='ar') }}" lang="ar" hreflang="ar">اقرأ بالعربية</a></p>
+  <h1 class="page-title" id="notice-title">Privacy and personal data notice</h1>
+  <p class="muted small">Version {{ version }}, under Egypt's Personal Data Protection Law No. 151 of 2020.</p>
+
+  <h2>Who we are</h2>
+  <p>{{ controller }} is responsible for processing your data in this appointment portal.
+    {% if contact %}Privacy contact: <a href="mailto:{{ contact }}">{{ contact }}</a>.{% endif %}</p>
+
+  <h2>What we collect</h2>
+  <ul>
+    <li>Identity and contact: name, mobile number, e-mail, preferred language.</li>
+    <li>Health data (sensitive data): your appointments, doctor and specialty, visit status, and what you write to the
+      assistant.</li>
+    <li>Family members you book for (name, relationship and date of birth if you enter it).</li>
+    <li>Technical data for security: IP address, browser type, and the activity log (sign-ins and changes).</li>
+  </ul>
+
+  <h2>Why we use it</h2>
+  <ul>
+    <li>To book, manage and remind you of appointments, and to let reception and doctors serve you.</li>
+    <li>We process health data only with the explicit consent you give at registration, or where the law requires it.</li>
+    <li>To protect accounts, prevent abuse and meet our legal obligations.</li>
+  </ul>
+
+  <h2>Outside AI providers (optional)</h2>
+  <p>The assistant can use outside AI providers (to write answers, or to turn speech into text and back). Their
+    servers may be outside Egypt. This happens only if both you and the clinic allow it. Without your consent the
+    assistant answers from the clinic's approved documents only and server voice is off. Change your choice any time in
+    "Privacy &amp; data".</p>
+
+  <h2>Who receives your data</h2>
+  <ul>
+    <li>The clinic, its doctors and reception staff, each only for their work.</li>
+    <li>Messaging providers (e-mail, SMS, WhatsApp through Meta or Twilio) to deliver confirmations and reminders; they
+      receive your number and the message text only.</li>
+    <li>Hosting and backup providers, under contracts that protect the data.</li>
+  </ul>
+
+  <h2>How long we keep it</h2>
+  <ul>
+    <li>Assistant chats are deleted automatically after {{ retention_days }} days.</li>
+    <li>Account data is kept while the account exists. When you delete it, your identity is wiped and the clinic keeps
+      de-identified visit records (date, doctor, status) for its medical and financial records.</li>
+    <li>Security logs are kept as long as needed to protect the system and investigate incidents.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <ul>
+    <li>Know what we hold about you and get a copy (Download my data).</li>
+    <li>Correct your data, and withdraw your outside-AI consent at any time.</li>
+    <li>Delete your account and personal data, and object to processing.</li>
+    <li>Complain to Egypt's Personal Data Protection Center.</li>
+  </ul>
+  {% if current_actor and current_actor.role.value == 'PATIENT' %}
+  <p><a class="btn" href="{{ url_for('privacy.account') }}">Privacy &amp; data</a></p>
+  {% endif %}
+
+  <h2>Security</h2>
+  <p>Encrypted connections, hashed passwords, revocable sessions, role-based access, an append-only audit log, and
+    backups whose restore is tested regularly. We will notify you and the Center of a serious breach as the law
+    requires.</p>
+  {% endif %}
+</article>
+{% endblock %}

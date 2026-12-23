@@ -47,6 +47,9 @@
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
+  {% if has_endpoint('privacy.notice') %}
+  <footer class="site-footer"><a href="{{ url_for('privacy.notice') }}">{{ t('Privacy notice') }}</a></footer>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

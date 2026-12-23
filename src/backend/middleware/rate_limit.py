@@ -5,6 +5,9 @@ Backends (RATE_LIMIT_BACKEND):
           up to N times higher. Fine for one container; use redis for several workers/containers.
   redis   REDIS_URL; one atomic Lua script per hit, shared by every worker. If Redis is unreachable the limiter
           fails OPEN (logs a warning) so an outage of the limiter never takes the clinic offline.
+Production (FLASK_CONFIG=production) requires redis: the app refuses to start without RATE_LIMIT_BACKEND=redis and a
+REDIS_URL that answers PING (gunicorn runs several processes). RATE_LIMIT_ALLOW_MEMORY=true is the escape hatch for a
+single-process deployment and logs a warning. memory stays the default for development and tests.
 
 A rule's weight lets one mechanism enforce both request counts and quotas (e.g. text-to-speech characters per day).
 """
@@ -90,8 +93,15 @@ class RedisBackend:
             return True, 0
         return bool(allowed), int(retry)
 
+    def ping(self):
+        return bool(self._client.ping())
+
     def reset(self):
         pass
+
+
+class RateLimitConfigError(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -102,12 +112,34 @@ class Rule:
     by: str = "ip"       # "ip" | "user" | "user_or_ip"
 
 
+def _must_use_redis(config):
+    return config.get("CONFIG_NAME") == "production" and config.get("RATE_LIMIT_ENABLED", True) \
+        and not config.get("RATE_LIMIT_ALLOW_MEMORY")
+
+
 def build_backend(config):
-    if (config.get("RATE_LIMIT_BACKEND") or "memory").lower() == "redis" and config.get("REDIS_URL"):
+    wants_redis = (config.get("RATE_LIMIT_BACKEND") or "memory").lower() == "redis"
+    strict = _must_use_redis(config)
+    if strict and not (wants_redis and config.get("REDIS_URL")):
+        raise RateLimitConfigError("Production needs a shared rate limiter: set RATE_LIMIT_BACKEND=redis and REDIS_URL "
+                                   "(or RATE_LIMIT_ALLOW_MEMORY=true for a single-process deployment).")
+    if wants_redis and config.get("REDIS_URL"):
         try:
-            return RedisBackend(config["REDIS_URL"])
+            backend = RedisBackend(config["REDIS_URL"])
         except ImportError:
+            if strict:
+                raise RateLimitConfigError("RATE_LIMIT_BACKEND=redis but the 'redis' package is not installed.")
             logger.warning("RATE_LIMIT_BACKEND=redis but the 'redis' package is missing; using memory")
+            return MemoryBackend()
+        if strict:
+            try:
+                backend.ping()
+            except Exception as error:  # fail fast at start-up, never silently per process
+                raise RateLimitConfigError(f"Redis at REDIS_URL did not answer PING ({type(error).__name__}).") \
+                    from error
+        return backend
+    if config.get("CONFIG_NAME") == "production" and config.get("RATE_LIMIT_ENABLED", True):
+        logger.warning("rate_limit_backend=memory in production (RATE_LIMIT_ALLOW_MEMORY): limits are per process")
     return MemoryBackend()
 
 

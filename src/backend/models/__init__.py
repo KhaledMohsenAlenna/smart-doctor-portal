@@ -5,6 +5,7 @@ from .audit_event import AuditEvent
 from .base import Base, utcnow
 from .chat import ChatMessage, ChatSession, HandoffRequest
 from .clinic import BookingPolicy, Clinic, Specialty
+from .compliance import Consent, WorkerHeartbeat
 from .conflict import ScheduleConflict
 from .enums import (
     DOMAIN_ENUMS,
@@ -15,6 +16,8 @@ from .enums import (
     ChatStatus,
     ConflictCause,
     ConflictStatus,
+    ConsentMethod,
+    ConsentPurpose,
     DeliveryStatus,
     HandoffStatus,
     NotificationType,
@@ -64,6 +67,8 @@ ENTITY_CLASSES = (
     ClinicInsurer,
     DoctorInsurer,
     WaitlistEntry,
+    Consent,
+    WorkerHeartbeat,
 )
 
 __all__ = [
@@ -105,6 +110,10 @@ __all__ = [
     "BookingChannel",
     "Relationship",
     "WaitlistStatus",
+    "Consent",
+    "WorkerHeartbeat",
+    "ConsentPurpose",
+    "ConsentMethod",
     "ConflictCause",
     "ConflictStatus",
     "Role",

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/consent_fields.html" import consent_fields with context %}
 {% block title %}{{ t('Create account') }}{% endblock %}
 {% block content %}
 <section class="card narrow" aria-labelledby="register-title">
@@ -24,6 +25,7 @@
       </div>
     </div>
     <p class="muted small">{{ t('At least 8 characters with letters and numbers.') }}</p>
+    {{ consent_fields(ai_checked=form.accept_external_ai) }}
     <button class="btn btn-primary btn-block" type="submit">{{ t('Create account') }}</button>
   </form>
   <p class="muted small center">{{ t('Already registered?') }} <a href="{{ url_for('auth.login') }}">{{ t('Log in') }}</a></p>

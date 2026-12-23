@@ -13,6 +13,8 @@ class Clinic(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
     timezone: Mapped[str] = mapped_column(String(50), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # PDPL: the clinic may forbid all third-party AI processing (LLM, speech) of its patients' data
+    external_ai_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class Specialty(Base):

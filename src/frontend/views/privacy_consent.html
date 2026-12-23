@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "partials/consent_fields.html" import consent_fields with context %}
+{% block title %}{{ t('Privacy notice') }}{% endblock %}
+{% block content %}
+<section class="card narrow" aria-labelledby="consent-title">
+  <h1 class="page-title" id="consent-title">{{ t('Before you continue') }}</h1>
+  <p>{{ t('Please review how the clinic handles your personal and health data.') }}
+     <a href="{{ url_for('privacy.notice') }}">{{ t('Read the privacy notice') }}</a></p>
+  <p class="muted small">{{ t('Notice version') }} {{ version }}</p>
+  {% if error %}<div class="banner banner-error" role="alert">{{ t(error) }}</div>{% endif %}
+  <form method="POST" action="{{ url_for('privacy.consent') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    {{ consent_fields(ai_checked=ai_opt_in) }}
+    <button class="btn btn-primary btn-block" type="submit">{{ t('Save and continue') }}</button>
+  </form>
+  <p class="muted small">{{ t('You do not agree?') }} <a href="{{ url_for('privacy.account') }}">{{ t('Download or delete your data') }}</a></p>
+  <form method="POST" action="{{ url_for('auth.logout') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-block" type="submit">{{ t('Log out') }}</button>
+  </form>
+</section>
+{% endblock %}

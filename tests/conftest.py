@@ -7,8 +7,9 @@ import pg_support
 from backend.adapters import provider_health
 from backend.app import create_app
 from backend.daos.base_dao import BaseDAO
-from backend.models import (AccountStatus, Appointment, AppointmentStatus, AvailabilitySlot, Clinic, ClinicAdmin, Doctor, Patient,
-                            Role, SlotStatus, Specialty, User, utcnow)
+from backend.models import (AccountStatus, Appointment, AppointmentStatus, AvailabilitySlot, Clinic, ClinicAdmin, Consent,
+                            ConsentMethod, ConsentPurpose, Doctor, Patient, Role, SlotStatus, Specialty, User, utcnow)
+from backend.services.privacy_service import PRIVACY_NOTICE_VERSION
 
 API_HEADERS = {"X-Requested-With": "fetch"}  # anti-CSRF header required on /api/ writes
 
@@ -67,9 +68,14 @@ def _save(database, entity):
 
 
 def _user(database, email, role):
-    return _save(database, User(email=email, password_hash=User.hash_password("test-password-1"), role=role,
+    user = _save(database, User(email=email, password_hash=User.hash_password("test-password-1"), role=role,
                                 status=AccountStatus.ACTIVE, failed_logins=0,
                                 email_verified_at=utcnow()))
+    if role == Role.PATIENT:  # PDPL: patients in the fixtures accepted the current notice (and outside AI)
+        for purpose in ConsentPurpose:
+            _save(database, Consent(user_id=user.user_id, purpose=purpose, version=PRIVACY_NOTICE_VERSION,
+                                    granted=True, method=ConsentMethod.WEB))
+    return user
 
 
 @pytest.fixture

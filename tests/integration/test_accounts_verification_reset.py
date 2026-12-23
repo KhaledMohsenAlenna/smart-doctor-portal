@@ -10,7 +10,8 @@ from backend.models import AuthToken, AvailabilitySlot, Channel, SlotStatus, Tok
 from conftest import API_HEADERS, CSRF_TOKEN
 
 REGISTRATION = {"csrf_token": CSRF_TOKEN, "full_name": "Nour Samir", "email": "nour@test.local",
-                "phone": "+201001112223", "password": "goodpass123", "confirm_password": "goodpass123"}
+                "phone": "+201001112223", "password": "goodpass123", "confirm_password": "goodpass123",
+                "accept_privacy": "yes", "accept_health_data": "yes"}
 
 
 def _client(app):
@@ -26,7 +27,9 @@ def _outbox(app):
 
 def _link(app, path):
     message = _outbox(app)[-1]
-    return re.search(rf"(/{path}/[A-Za-z0-9_\-]+)", message.body).group(1)
+    found = re.search(rf"(/{path}\?token=[A-Za-z0-9_\-]+)", message.body)
+    assert found, "links carry the token in the query string (kept out of access logs)"
+    return found.group(1)
 
 
 def _register(app):

@@ -10,6 +10,9 @@ through the page's own RBAC checks and the two-step confirmation gate.
 When no engine is configured or all fail: 503 SPEECH_UNAVAILABLE with details.fallback = "browser"; the page then
 uses the browser's SpeechRecognition / speechSynthesis, or tells the user to type.
 Audio and text are neither stored nor logged.
+PDPL kill switch: when outside AI is not allowed for this user (deployment, clinic or the patient's own choice),
+/config says local_only and the server engines are never called (503 with details.fallback = "none"); voice.js then
+skips the browser's cloud speech recognition too and reads aloud only with on-device voices.
 """
 from pathlib import Path
 
@@ -19,9 +22,10 @@ from flask import Blueprint, Response, current_app, request
 
 from ..adapters import provider_health
 from ..adapters.speech_client import BROWSER_ENGINES, STT_ENGINES, TTS_ENGINES, build_stt, build_tts
-from ..middleware.auth import login_required
+from ..middleware.auth import login_required, require_actor
 from ..models.exceptions import BadRequestException, SpeechUnavailableException, ValidationException
-from .responses import json_body, json_ok
+from ..services.privacy_service import PrivacyService
+from .responses import database, json_body, json_ok
 
 JS_ROOT = Path(__file__).resolve().parents[2] / "frontend" / "js"
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
@@ -58,9 +62,22 @@ def _skipped(primary_key, fallback_key, known):
     return rows
 
 
+def _external_allowed():
+    return PrivacyService(database(), current_app.config).external_ai_allowed_for(require_actor())
+
+
+def _blocked():
+    return SpeechUnavailableException("Voice is turned off by the privacy settings. Please type instead.",
+                                      details={"fallback": "none", "reason": "external_ai_disabled"})
+
+
 @voice_api_bp.get("/config")
 @login_required
 def config():
+    if not _external_allowed():
+        return json_ok({"stt": {"server": False, "providers": [], "skipped": []},
+                        "tts": {"server": False, "providers": [], "skipped": []},
+                        "browser_fallback": False, "local_only": True})
     stt, tts = build_stt(current_app.config), build_tts(current_app.config)
     return json_ok({
         "stt": {"server": stt is not None, "providers": stt.providers if stt else [],
@@ -68,6 +85,7 @@ def config():
         "tts": {"server": tts is not None, "providers": tts.providers if tts else [],
                 "skipped": _skipped("TTS_ENGINE", "TTS_FALLBACK_ENGINE", TTS_ENGINES)},
         "browser_fallback": True,
+        "local_only": False,
     })
 
 
@@ -75,6 +93,8 @@ def config():
 @rate_limited(rate_limit.STT_USER)
 @login_required
 def transcribe():
+    if not _external_allowed():
+        raise _blocked()
     upload = request.files.get("audio")
     if upload is None:
         raise BadRequestException("Send the recording in the 'audio' field.")
@@ -100,6 +120,8 @@ def transcribe():
 @rate_limited(rate_limit.TTS_USER)
 @login_required
 def speak():
+    if not _external_allowed():
+        raise _blocked()
     body = json_body()
     text = str(body.get("text") or "").strip()
     if not text:

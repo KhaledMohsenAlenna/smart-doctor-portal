@@ -11,3 +11,4 @@ venv
 docs
 htmlcov
 .coverage
+backups

@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  sqlite:
+    name: Tests on SQLite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            deployment/constraints.txt
+      - name: Install pinned dependencies
+        run: pip install -r requirements.txt -c deployment/constraints.txt
+      - name: Check that no dependency floats
+        run: |
+          if grep -E '^[A-Za-z].*(>=|~=|>|<)' requirements.txt; then echo "unpinned requirement"; exit 1; fi
+      - name: Run the suite (in-memory SQLite)
+        run: python -m pytest -q -p no:cacheprovider
+
+  postgres:
+    name: Migrations, tests and restore drill on PostgreSQL + pgvector
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: portal
+          POSTGRES_USER: portal
+          POSTGRES_PASSWORD: portal_ci_password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U portal -d portal" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      FLASK_CONFIG: development
+      DATABASE_URL: postgresql+psycopg://portal:portal_ci_password@localhost:5432/portal
+      TEST_POSTGRES_URL: postgresql+psycopg://portal:portal_ci_password@localhost:5432/portal_test
+      TEST_REDIS_URL: redis://localhost:6379/15
+      SEED_DEFAULT_PASSWORD: ci-only-Seed-2026
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            deployment/constraints.txt
+      - name: Install pinned dependencies
+        run: pip install -r requirements.txt -c deployment/constraints.txt
+      - name: Validate the Compose file
+        run: docker compose -f deployment/docker-compose.yml config --quiet
+      - name: Apply migrations on an empty database
+        run: python deployment/migrate.py
+      - name: Migrations are idempotent (second run applies nothing)
+        run: python deployment/migrate.py | tee migrate2.log && grep -q "none (up to date)" migrate2.log
+      - name: pgvector extension and every migration recorded
+        run: |
+          python - <<'PY'
+          import os, pathlib
+          from sqlalchemy import create_engine, text
+          engine = create_engine(os.environ["DATABASE_URL"])
+          with engine.connect() as connection:
+              version = connection.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+              assert version, "pgvector extension missing"
+              recorded = set(connection.execute(text("SELECT version FROM schema_migrations")).scalars())
+          files = {path.stem for path in pathlib.Path("deployment/migrations").glob("*.sql")}
+          missing = {name for name in files if not any(name in row for row in recorded)}
+          assert not missing, f"migrations not recorded: {missing}"
+          print("pgvector", version, "| migrations", sorted(recorded))
+          PY
+      - name: Seed twice (idempotent)
+        run: python deployment/seed.py && python deployment/seed.py
+      - name: Run the suite on PostgreSQL (includes the two-process booking race and Redis limiter)
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Backup and restore drill (pg16 client, scratch database)
+        run: |
+          mkdir -p backups
+          run_backup() {
+            docker run --rm --network host -e PGHOST=localhost -e PGUSER=portal -e PGPASSWORD=portal_ci_password \
+              -e PGDATABASE=portal -e BACKUP_DIR=/backups -v "$PWD/backups:/backups" \
+              -v "$PWD/deployment/backup.sh:/backup.sh:ro" pgvector/pgvector:pg16 sh /backup.sh "$@"
+          }
+          run_backup backup
+          run_backup drill

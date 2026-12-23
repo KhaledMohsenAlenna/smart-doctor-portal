@@ -63,7 +63,7 @@ def test_voice_config_lists_engine_names_only(data, login, who):
     empty = lambda *names: [{"provider": name, "reason": "empty_key"} for name in names]  # noqa: E731
     assert body == {"stt": {"server": False, "providers": [], "skipped": empty("groq", "openai")},
                     "tts": {"server": False, "providers": [], "skipped": empty("elevenlabs", "openai")},
-                    "browser_fallback": True}
+                    "browser_fallback": True, "local_only": False}
 
 
 def test_transcribe_without_engine_degrades_to_browser(data, login):

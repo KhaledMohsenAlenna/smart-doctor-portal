@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import review_button with context %}
+{% block title %}{{ t('Privacy & AI') }}{% endblock %}
+{% block content %}
+<h1 class="page-title">{{ t('Privacy & AI') }}</h1>
+
+<section class="card" aria-labelledby="ai-switch-title">
+  <h2 class="card-title" id="ai-switch-title">{{ t('Outside AI for this clinic') }}</h2>
+  {% if not deployment_enabled %}
+  <p><span class="status-dot status-bad" aria-hidden="true"></span>{{ t('Outside AI is turned off for the whole installation (EXTERNAL_AI_ENABLED=false).') }}</p>
+  {% endif %}
+  <p><strong>{{ t('Clinic setting') }}:</strong>
+    {% if clinic_enabled %}<span class="badge badge-success">{{ t('On') }}</span>{% else %}<span class="badge badge-danger">{{ t('Off') }}</span>{% endif %}</p>
+  <p class="muted small">{{ t('Off: no patient question, recording or text is sent to an outside LLM, speech-to-text or text-to-speech provider. The assistant answers from approved documents only. Patients must also opt in themselves.') }}</p>
+  {{ review_button(url_for('privacy.admin_external_ai'), t('Turn off') if clinic_enabled else t('Turn on'), danger=clinic_enabled) }}
+</section>
+
+<section class="card" aria-labelledby="requests-title">
+  <h2 class="card-title" id="requests-title">{{ t('Patient privacy requests') }}</h2>
+  <p class="muted small">{{ t('For patients who ask at the desk or by phone. Verify their identity first. Every export and deletion is written to the audit log under your name.') }}</p>
+  <form method="GET" action="{{ url_for('privacy.admin_page') }}" class="inline-fields" role="search">
+    <label class="label" for="q">{{ t('Mobile, e-mail or name') }}</label>
+    <input id="q" name="q" value="{{ query }}" minlength="3" maxlength="80">
+    <button class="btn" type="submit">{{ t('Search') }}</button>
+  </form>
+  {% if query and not results %}<p class="empty">{{ t('No patient of this clinic matches.') }}</p>{% endif %}
+  {% if results %}
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('Patient') }}</th><th scope="col">{{ t('Mobile') }}</th><th scope="col" class="actions">{{ t('Actions') }}</th></tr></thead>
+    <tbody>
+    {% for row in results %}
+      <tr><td>{{ row.full_name }}</td><td dir="ltr">{{ row.phone or '—' }}</td>
+        <td class="actions">
+          <form method="POST" action="{{ url_for('privacy.admin_export', patient_id=row.patient_id) }}" class="inline-fields">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="visually-hidden" for="pw-{{ row.patient_id }}">{{ t('Your password') }}</label>
+            <input type="password" id="pw-{{ row.patient_id }}" name="password" placeholder="{{ t('Your password') }}" autocomplete="current-password" required>
+            <button class="btn btn-small" type="submit">{{ t('Export data') }}</button>
+          </form>
+          {{ review_button(url_for('privacy.admin_erase', patient_id=row.patient_id), t('Delete personal data'), danger=True) }}
+        </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

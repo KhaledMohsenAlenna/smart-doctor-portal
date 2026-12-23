@@ -17,6 +17,7 @@ from ..models import AccountStatus, Patient, Role, SupportStaff, User, utcnow
 from ..models.exceptions import (AccountLockedException, ConflictException, ForbiddenException,
                                  UnauthenticatedException, ValidationException)
 from .audit_service import AuditService
+from .privacy_service import PrivacyService
 from .validation import optional_text, required_text
 
 INVALID_LOGIN = "Invalid email or password."
@@ -41,6 +42,7 @@ def validate_password(password):
 class AuthService:
     def __init__(self, database, config):
         self._database = database
+        self._config = config
         self._default_clinic_id = config.get("DEFAULT_CLINIC_ID", 1)
         self._users = UserDAO(database)
         self._patients = PatientDAO(database)
@@ -61,6 +63,8 @@ class AuthService:
         phone = optional_text(data, "phone", 20)
         if phone and not PHONE_PATTERN.match(phone):
             raise ValidationException("Enter the phone number with digits only, e.g. +201001234567.")
+        privacy = PrivacyService(self._database, self._config)
+        privacy.check_registration(data)  # PDPL: notice + explicit health-data consent, before anything is written
 
         with self._database.transaction():
             if self._users.find_by_email(email) is not None:
@@ -69,6 +73,7 @@ class AuthService:
             user = self._users.save(User(email=email, password_hash=User.hash_password(password), role=Role.PATIENT,
                                          status=AccountStatus.ACTIVE, failed_logins=0, preferred_language=language))
             self._patients.save(Patient(user_id=user.user_id, full_name=full_name, phone=phone))
+            privacy.record_registration(user.user_id, data)
             self._audit.record(user.user_id, "USER_REGISTERED", "user", user.user_id)
         return self.session_identity(user)
 

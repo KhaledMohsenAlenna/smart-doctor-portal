@@ -8,3 +8,6 @@ deployment/.env
 venv/
 .coverage
 htmlcov/
+backups/
+*.dump
+*.dump.sha256

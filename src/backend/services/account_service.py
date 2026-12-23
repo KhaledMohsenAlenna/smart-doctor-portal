@@ -140,7 +140,7 @@ class AccountService:
             if user is None or user.email_verified_at is not None:
                 return False
             raw = self._issue(user, TokenType.VERIFY_EMAIL, now)
-        return self._send_email(user, "VERIFY_EMAIL", self._link("auth.verify_email", raw),
+        return self._send_email(user, "VERIFY_EMAIL", self._link("auth.verify_email_link", raw),
                                 hours=int(TOKEN_LIFETIME[TokenType.VERIFY_EMAIL].total_seconds() // 3600))
 
     def verify_email(self, raw, now=None):
@@ -171,7 +171,7 @@ class AccountService:
                 return None
             raw = self._issue(user, TokenType.RESET_PASSWORD, now)
             self._audit.record(user.user_id, "PASSWORD_RESET_REQUESTED", "user", user.user_id)
-        self._send_email(user, "RESET_PASSWORD", self._link("auth.reset_password", raw),
+        self._send_email(user, "RESET_PASSWORD", self._link("auth.reset_password_link", raw),
                          minutes=int(TOKEN_LIFETIME[TokenType.RESET_PASSWORD].total_seconds() // 60))
         return None
 

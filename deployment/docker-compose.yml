@@ -1,8 +1,10 @@
 name: doctor-appointment-portal
 
 # Usage (from the project root):
-#   docker compose -f deployment/docker-compose.yml --env-file .env up -d --build        db + app
+#   docker compose -f deployment/docker-compose.yml --env-file .env up -d --build        db + redis + app + worker
 #   docker compose -f deployment/docker-compose.yml --profile test run --rm tests          full suite on PostgreSQL
+#   docker compose -f deployment/docker-compose.yml --profile ops run --rm backup backup   pg_dump to ./backups
+#   docker compose -f deployment/docker-compose.yml --profile ops run --rm backup drill    restore drill (scratch db)
 
 x-app: &app
   build:
@@ -12,6 +14,37 @@ x-app: &app
   depends_on:
     db:
       condition: service_healthy
+    redis:
+      condition: service_healthy
+
+# settings shared by the web app and the worker (both build the same Flask app)
+x-app-env: &app-env
+  FLASK_CONFIG: ${FLASK_CONFIG:-production}
+  SECRET_KEY: ${SECRET_KEY:-}  # production config refuses to start without it
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+  # production requires the shared limiter (several gunicorn processes); the app refuses to start without it
+  RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-redis}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  RATE_LIMIT_ALLOW_MEMORY: ${RATE_LIMIT_ALLOW_MEMORY:-false}
+  EXTERNAL_AI_ENABLED: ${EXTERNAL_AI_ENABLED:-true}
+  PRIVACY_CONTROLLER_NAME: ${PRIVACY_CONTROLLER_NAME:-ClinicCare}
+  PRIVACY_CONTACT_EMAIL: ${PRIVACY_CONTACT_EMAIL:-}
+  NOTIFY_EMAIL_BACKEND: ${NOTIFY_EMAIL_BACKEND:-console}
+  NOTIFY_SMS_BACKEND: ${NOTIFY_SMS_BACKEND:-console}
+  NOTIFY_WHATSAPP_BACKEND: ${NOTIFY_WHATSAPP_BACKEND:-none}
+  NOTIFY_DEFAULT_CHANNELS: ${NOTIFY_DEFAULT_CHANNELS:-EMAIL}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+  TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+  TWILIO_SMS_FROM: ${TWILIO_SMS_FROM:-}
+  TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+  WHATSAPP_CLOUD_TOKEN: ${WHATSAPP_CLOUD_TOKEN:-}
+  WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
 
 services:
   db:
@@ -35,29 +68,31 @@ services:
       retries: 20
       start_period: 10s
 
+  redis:
+    image: redis:7-alpine
+    container_name: portal-redis
+    restart: unless-stopped
+    # rate-limit counters only: no persistence needed, bounded memory
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb",
+              "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   app:
     <<: *app
     restart: unless-stopped
     environment:
-      FLASK_CONFIG: ${FLASK_CONFIG:-production}
-      SECRET_KEY: ${SECRET_KEY:-}  # production config refuses to start without it
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
+      <<: *app-env
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
-      RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-memory}
-      REDIS_URL: ${REDIS_URL:-}
-      NOTIFY_EMAIL_BACKEND: ${NOTIFY_EMAIL_BACKEND:-console}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-    command: ["sh", "-c", "python deployment/migrate.py && exec gunicorn --bind 0.0.0.0:8000 --workers 3 --threads 4 --timeout 60 --access-logfile - 'backend.app:create_app()'"]
+    command: ["sh", "-c", "python deployment/migrate.py && exec gunicorn -c deployment/gunicorn.conf.py 'backend.app:create_app()'"]
     ports:
       - "${APP_PORT:-8000}:8000"
 
@@ -65,34 +100,51 @@ services:
     <<: *app
     restart: unless-stopped
     environment:
-      FLASK_CONFIG: ${FLASK_CONFIG:-production}
-      SECRET_KEY: ${SECRET_KEY:-}
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
-      NOTIFY_EMAIL_BACKEND: ${NOTIFY_EMAIL_BACKEND:-console}
-      NOTIFY_SMS_BACKEND: ${NOTIFY_SMS_BACKEND:-console}
-      NOTIFY_WHATSAPP_BACKEND: ${NOTIFY_WHATSAPP_BACKEND:-none}
-      NOTIFY_DEFAULT_CHANNELS: ${NOTIFY_DEFAULT_CHANNELS:-EMAIL}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
-      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
-      TWILIO_SMS_FROM: ${TWILIO_SMS_FROM:-}
-      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
-      WHATSAPP_CLOUD_TOKEN: ${WHATSAPP_CLOUD_TOKEN:-}
-      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      <<: *app-env
+      WORKER_ID: worker-1
+      WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-30}
+    # unhealthy when no pass stamped worker_heartbeats for 3 intervals, or every pass fails
     healthcheck:
-      disable: true
+      test: ["CMD", "python", "-m", "backend.worker", "--check"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 90s
     command: ["python", "-m", "backend.worker"]
+
+  backup:
+    image: pgvector/pgvector:pg16   # same pg16 client binaries as the server
+    profiles: ["ops"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-portal}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-portal_dev_password}
+      PGDATABASE: ${POSTGRES_DB:-portal}
+      BACKUP_DIR: /backups
+      RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      CONFIRM: ${CONFIRM:-}
+      RESTORE_DB: ${RESTORE_DB:-}
+      KEEP_DRILL: ${KEEP_DRILL:-}
+    volumes:
+      - ../backups:/backups
+      - ./backup.sh:/usr/local/bin/backup.sh:ro
+    entrypoint: ["sh", "/usr/local/bin/backup.sh"]
+    command: ["backup"]
 
   tests:
     <<: *app
     profiles: ["test"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       TEST_POSTGRES_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/portal_test
+      TEST_REDIS_URL: redis://redis:6379/15
     healthcheck:
       disable: true
     volumes:  # run the working tree's code without rebuilding the image

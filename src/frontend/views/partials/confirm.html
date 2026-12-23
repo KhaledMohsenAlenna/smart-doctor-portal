@@ -20,10 +20,11 @@
   {% elif not preview.escalate %}<p class="muted small">No draft: the approved documents do not answer this question.</p>{% endif %}
   {% endif %}
   {% if password_field %}
-  <label class="label" for="{{ password_field }}">{{ t('Temporary password for the new account') }}</label>
-  <input id="{{ password_field }}" name="{{ password_field }}" type="password" minlength="8" maxlength="128" required
-         autocomplete="new-password">
-  <p class="muted small">{{ t('Share it with the doctor privately. It is not stored in the chat or shown again.') }}</p>
+  <label class="label" for="{{ password_field }}">{{ t(preview.password_label or 'Temporary password for the new account') }}</label>
+  <input id="{{ password_field }}" name="{{ password_field }}" type="password" maxlength="128" required
+         {% if not preview.password_label %}minlength="8"{% endif %}
+         autocomplete="{{ preview.password_autocomplete or 'new-password' }}">
+  <p class="muted small">{{ t(preview.password_hint or 'Share it with the doctor privately. It is not stored in the chat or shown again.') }}</p>
   {% endif %}
   <div class="button-row">
     <a class="btn" href="{{ back_url }}">{{ t('Cancel') }}</a>

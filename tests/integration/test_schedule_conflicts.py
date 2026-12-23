@@ -54,7 +54,10 @@ def _conflicts(app, database):
 
 def test_time_off_keeps_booked_patients_opens_conflicts_and_blocks_open_slots(app, database, data, login):
     starts_at, slot_id = _future_slot(app, database, data)
-    open_id = _open_slot(app, database, data["doctor"], starts_at + timedelta(hours=1))
+    later = starts_at + timedelta(hours=1)
+    # same local (Cairo) day as the booked visit, whatever the time of day the suite runs
+    same_day = later if _local_date(later) == _local_date(starts_at) else starts_at - timedelta(hours=1)
+    open_id = _open_slot(app, database, data["doctor"], same_day)
     day = _local_date(starts_at)
     done = _confirm(login(data["doctor_user"]), "/doctor/time-off", {"start_date": day, "end_date": day,
                                                                      "reason": "conference"})

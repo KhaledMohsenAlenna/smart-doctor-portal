@@ -1,0 +1,26 @@
+{#- PDPL consent boxes for registration and the consent gate. Required boxes are never pre-ticked. -#}
+{% macro consent_fields(ai_checked=False, staff=False) %}
+<fieldset class="consent-box">
+  <legend>{{ t('Privacy and consent') }}</legend>
+  {% if staff %}
+  <label class="consent-item">
+    <input type="checkbox" name="consent_verbal" value="yes" required>
+    <span>{{ t('The patient was told how the clinic uses their data (privacy notice) and agreed, including to the processing of their health information.') }} <span class="req" aria-hidden="true">*</span></span>
+  </label>
+  {% else %}
+  <label class="consent-item">
+    <input type="checkbox" name="accept_privacy" value="yes" required>
+    <span>{{ t('I have read the') }} <a href="{{ url_for('privacy.notice') }}" target="_blank" rel="noopener">{{ t('privacy notice') }}</a>. <span class="req" aria-hidden="true">*</span></span>
+  </label>
+  <label class="consent-item">
+    <input type="checkbox" name="accept_health_data" value="yes" required>
+    <span>{{ t('I explicitly agree that the clinic processes my health information (appointments, doctors, what I write to the assistant) to provide care.') }} <span class="req" aria-hidden="true">*</span></span>
+  </label>
+  <label class="consent-item">
+    <input type="checkbox" name="accept_external_ai" value="yes" {% if ai_checked %}checked{% endif %}>
+    <span>{{ t('Optional: outside AI providers (possibly outside Egypt) may help answer my questions and handle voice. I can turn this off any time.') }}</span>
+  </label>
+  <p class="muted small">{{ t('* required') }}</p>
+  {% endif %}
+</fieldset>
+{% endmacro %}

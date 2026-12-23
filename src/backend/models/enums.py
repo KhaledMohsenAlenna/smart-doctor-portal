@@ -108,6 +108,19 @@ class WaitlistStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class ConsentPurpose(str, Enum):
+    PRIVACY_NOTICE = "PRIVACY_NOTICE"    # the privacy notice was shown and acknowledged
+    HEALTH_DATA = "HEALTH_DATA"          # explicit consent to process sensitive (health) data
+    EXTERNAL_AI = "EXTERNAL_AI"          # optional: third-party AI providers (possibly abroad) may process questions
+
+
+class ConsentMethod(str, Enum):
+    WEB = "WEB"
+    VERBAL_STAFF = "VERBAL_STAFF"        # given by phone / at the desk, recorded by a receptionist
+    WHATSAPP = "WHATSAPP"
+    OTP = "OTP"
+
+
 class RecordAccessPolicy(str, Enum):
     PATIENT_AND_TREATING_DOCTOR = "PATIENT_AND_TREATING_DOCTOR"
     PATIENT_ONLY = "PATIENT_ONLY"

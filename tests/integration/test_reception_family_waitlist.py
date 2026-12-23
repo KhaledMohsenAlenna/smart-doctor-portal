@@ -115,7 +115,8 @@ def test_register_phone_patient_without_email_gets_no_e_mail_and_cannot_sign_in(
                                                                                 reception):
     client = login(reception)
     response = client.post("/reception/patients", data={"csrf_token": CSRF_TOKEN, "full_name": "Samir Phone",
-                                                        "phone": "0100 111 2222", "language": "ar"})
+                                                        "phone": "0100 111 2222", "language": "ar",
+                                                        "consent_verbal": "yes"})
     assert response.status_code == 302 and "patient_id=" in response.headers["Location"]
     with app.app_context():
         patient = database.session.execute(select(Patient).where(Patient.full_name == "Samir Phone")).scalar_one()
@@ -123,7 +124,7 @@ def test_register_phone_patient_without_email_gets_no_e_mail_and_cannot_sign_in(
         assert patient.phone == "01001112222" and user.email.endswith("@patients.invalid")
         assert not user.verify_password("") and user.preferred_language == "ar"
     duplicate = client.post("/reception/patients", data={"csrf_token": CSRF_TOKEN, "full_name": "Again",
-                                                         "phone": "01001112222"})
+                                                         "phone": "01001112222", "consent_verbal": "yes"})
     assert duplicate.status_code == 302  # flashed 409, nothing created
     with app.app_context():
         assert database.session.execute(select(Patient).where(Patient.full_name == "Again")).first() is None
@@ -133,7 +134,8 @@ def test_register_with_email_sends_a_set_password_link(app, database, data, logi
     outbox = senders_for(app)[Channel.EMAIL].outbox
     before = len(outbox)
     login(reception).post("/reception/patients", data={"csrf_token": CSRF_TOKEN, "full_name": "Rana Mail",
-                                                       "phone": "01223334444", "email": "rana@test.local"})
+                                                       "phone": "01223334444", "email": "rana@test.local",
+                                                       "consent_verbal": "yes"})
     assert len(outbox) == before + 1 and outbox[-1].to == "rana@test.local"
 
 

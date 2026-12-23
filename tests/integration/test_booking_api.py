@@ -58,7 +58,8 @@ def test_same_slot_cannot_be_booked_twice(app, database, data, login, open_slots
     assert _book(first, open_slots["later"][0]).status_code == 201
     other = app.test_client()
     other.post("/api/v1/auth/register", json={"full_name": "Second", "email": "second@test.local",
-                                               "password": "secret-pass1"}, headers=API_HEADERS)
+                                               "password": "secret-pass1", "accept_privacy": True,
+                                               "accept_health_data": True}, headers=API_HEADERS)
     assert _book(other, open_slots["later"][0]).status_code == 403  # email not verified yet (SD-1)
     with app.app_context(), database.transaction():
         UserDAO(database).find_by_email("second@test.local").email_verified_at = utcnow()
@@ -100,7 +101,8 @@ def test_reschedule_moves_in_one_step(app, database, data, login, open_slots):
 def test_patient_cannot_see_another_patients_appointment(app, data, open_slots):
     other = app.test_client()
     other.post("/api/v1/auth/register", json={"full_name": "Nosy", "email": "nosy@test.local",
-                                               "password": "secret-pass1"}, headers=API_HEADERS)
+                                               "password": "secret-pass1", "accept_privacy": True,
+                                               "accept_health_data": True}, headers=API_HEADERS)
     assert other.get(f"/api/v1/appointments/{data['future_appt']}").status_code == 404
     assert other.post(f"/api/v1/appointments/{data['future_appt']}/cancel", json={},
                       headers=API_HEADERS).status_code == 404

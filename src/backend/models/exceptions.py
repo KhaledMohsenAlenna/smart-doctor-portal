@@ -101,3 +101,8 @@ class TooManyRequestsException(DomainException):
     def __init__(self, message=None, retry_after=60):
         self.retry_after = max(1, int(retry_after))
         super().__init__(message, details={"retry_after_seconds": self.retry_after})
+
+
+class ConsentRequiredException(ForbiddenException):
+    error_code = "CONSENT_REQUIRED"
+    default_message = "Please review and accept the privacy notice first."

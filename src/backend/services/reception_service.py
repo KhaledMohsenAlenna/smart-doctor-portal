@@ -17,14 +17,15 @@ from sqlalchemy import or_, select
 from ..daos.appointment_dao import AppointmentDAO
 from ..daos.base_dao import BaseDAO
 from ..daos.slot_dao import SlotDAO
-from ..models import (AccountStatus, Appointment, AppointmentStatus, BookingChannel, Doctor, Patient, Role,
-                      SupportStaff, User, utcnow)
+from ..models import (AccountStatus, Appointment, AppointmentStatus, BookingChannel, ConsentMethod, Doctor, Patient,
+                      Role, SupportStaff, User, utcnow)
 from ..models.base import local_to_utc, to_local
 from ..models.exceptions import ConflictException, ForbiddenException, NotFoundException, ValidationException
 from .audit_service import AuditService
 from .booking_service import BookingService
 from .family_service import FamilyService
 from .no_show import risk_for
+from .privacy_service import PrivacyService
 from .validation import parse_iso_date, required_text
 
 NO_EMAIL_DOMAIN = "patients.invalid"  # RFC 2606: never deliverable; notification_service skips it
@@ -183,6 +184,9 @@ class ReceptionService:
         email = User.normalize_email(data.get("email") or "")[:255]
         if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             raise ValidationException("Enter a valid e-mail address, or leave it empty.")
+        if str(data.get("consent_verbal") or "").strip().lower() not in ("yes", "on", "true", "1"):
+            raise ValidationException("Tell the patient how the clinic uses their data and tick the consent box "
+                                      "once they agree.")
         with self._database.transaction():
             if self._session.execute(select(Patient).where(Patient.phone == phone)).first():
                 raise ConflictException("A patient with this mobile number already exists: search for them instead.")
@@ -197,6 +201,8 @@ class ReceptionService:
             patient = Patient(user_id=user.user_id, full_name=name, phone=phone)
             self._session.add(patient)
             self._session.flush()
+            PrivacyService(self._database, self._config).record_registration(
+                user.user_id, {}, ConsentMethod.VERBAL_STAFF, recorded_by=actor.user_id)
             self._audit.record(actor.user_id, "PATIENT_REGISTERED_BY_STAFF", "patient", patient.patient_id)
         return self.patient_view(patient, user), (email or None)
 

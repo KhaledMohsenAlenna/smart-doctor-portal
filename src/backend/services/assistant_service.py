@@ -28,6 +28,7 @@ from ..models import ChatMessage, ChatSession, ChatStatus, HandoffRequest, Hando
 from ..models.exceptions import ConflictException, ForbiddenException, LlmUnavailableException, ValidationException
 from .assistant_tools import AssistantTools
 from .audit_service import AuditService
+from .privacy_service import PrivacyService
 from .grounding import check_answer
 from .knowledge_governance_service import KnowledgeGovernanceService
 from .query_understanding import admin_redirect_reply, domain_vocabulary, is_admin_request, understand
@@ -193,9 +194,11 @@ class AssistantService:
                 reply, meta = ("tool", tool["text"], []), {"intent": tool.get("intent"), "tool": tool}
             else:
                 reply, meta = self._decide_with_meta(actor.clinic_id, question, now)
+            allowed = reply[0] == "evidence" and PrivacyService(self._database, self._config).external_ai_allowed_for(
+                actor)
         # 2. no transaction: a slow LLM must not hold a database connection or any lock
         if reply[0] == "evidence":
-            reply = self._compose(question, reply[2], meta.get("query"))
+            reply = self._compose(question, reply[2], meta.get("query"), allow_external=allowed)
             meta["mode"] = self.last_mode
         # 3. short transaction: store the reply, unless the patient moved to staff meanwhile
         with self._database.transaction():
@@ -269,8 +272,9 @@ class AssistantService:
     def _answer_with_meta(self, clinic_id, question, now):
         with self._database.transaction():
             reply, meta = self._decide_with_meta(clinic_id, question, now)
+            allowed = PrivacyService(self._database, self._config).external_ai_allowed(clinic_id)
         if reply[0] == "evidence":
-            reply = self._compose(question, reply[2], meta.get("query"))
+            reply = self._compose(question, reply[2], meta.get("query"), allow_external=allowed)
             meta["mode"] = self.last_mode
         return reply, meta
 
@@ -332,12 +336,13 @@ class AssistantService:
             meta["low"] = True  # only our corrected reading found support
         return ("evidence", None, results), meta
 
-    def _compose(self, question, results, retrieval_query=None):
-        """Returns (kind, text, documents); self.last_mode = provider that wrote the text, or "extractive"."""
+    def _compose(self, question, results, retrieval_query=None, allow_external=True):
+        """Returns (kind, text, documents); self.last_mode = provider that wrote the text, or "extractive".
+        allow_external=False (PDPL kill switch: deployment, clinic or patient said no): no LLM call at all."""
         sources = [chunk.content for _, chunk, _ in results]
         checked = None
         self.last_mode = "extractive"
-        if self._llm is not None:
+        if self._llm is not None and allow_external:
             try:
                 raw = self._llm.answer(question, sources)
             except LlmUnavailableException:

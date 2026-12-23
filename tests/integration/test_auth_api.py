@@ -5,7 +5,7 @@ from backend.models import AuditEvent
 from conftest import API_HEADERS
 
 NEW_PATIENT = {"full_name": "New Patient", "email": "New.Patient@Example.test", "password": "secret-pass1",
-               "phone": "+201001112223"}
+               "phone": "+201001112223", "accept_privacy": True, "accept_health_data": True}
 
 
 def test_register_logs_the_patient_in(app, data):

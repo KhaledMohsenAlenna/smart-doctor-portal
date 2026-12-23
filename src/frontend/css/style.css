@@ -373,3 +373,20 @@ textarea:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px;
 @media (min-width: 720px) {
   .form-grid { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); align-items: end; }
 }
+
+/* privacy notice, consent boxes, privacy pages (PDPL) */
+.prose { max-inline-size: 46rem; line-height: 1.65; }
+.prose h2 { font-size: 17px; margin-block: 22px 6px; }
+.prose ul { padding-inline-start: 1.25rem; margin-block: 4px 8px; }
+.consent-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-block: 14px 6px; }
+.consent-box legend { padding-inline: 4px; font-weight: 600; }
+.consent-item { display: flex; align-items: flex-start; gap: 10px; padding-block: 8px; min-block-size: 44px; }
+.consent-item input { inline-size: 22px; block-size: 22px; margin: 2px 0 0; flex: none; }
+.consent-item .req { color: var(--danger); font-weight: 600; }
+.status-dot { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 50%; margin-inline-end: 6px; }
+.status-ok { background: var(--success); }
+.status-bad { background: var(--danger); }
+.danger-zone { border-color: #fca5a5; }
+.site-footer { text-align: center; padding-block: 16px 24px; font-size: 14px; }
+.site-footer a { display: inline-block; padding-block: 12px; }
+.form-wide { grid-column: 1 / -1; }
