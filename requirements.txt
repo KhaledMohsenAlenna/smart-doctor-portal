@@ -6,3 +6,4 @@ python-dotenv>=1.0
 google-genai>=1.0
 pytest>=8.0
 pytest-mock>=3.12
+gunicorn>=22.0; sys_platform != "win32"

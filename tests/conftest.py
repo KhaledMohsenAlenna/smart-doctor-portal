@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import pytest
 
+import pg_support
 from backend.adapters import provider_health
 from backend.app import create_app
 from backend.daos.base_dao import BaseDAO
@@ -20,9 +21,38 @@ def _fresh_provider_health():
     provider_health.reset()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _fast_password_hashing():
+    """scrypt costs ~0.3 s per hash; fixtures hash the same few passwords hundreds of times. Tests only: the same
+    plaintext reuses one real hash (verification still runs the real check_password_hash)."""
+    import functools
+
+    from backend.models import account
+
+    original = account.generate_password_hash
+    account.generate_password_hash = functools.lru_cache(maxsize=None)(original)
+    yield
+    account.generate_password_hash = original
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _postgres_schema():
+    """With TEST_POSTGRES_URL the suite runs on PostgreSQL + pgvector; the schema comes from the migrations."""
+    if pg_support.PG_URL:
+        pg_support.rebuild_schema()
+    yield
+
+
+def database_url():
+    if pg_support.PG_URL:
+        pg_support.truncate_all()
+        return pg_support.PG_URL
+    return "sqlite:///:memory:"
+
+
 @pytest.fixture
 def app():
-    app = create_app("testing", {"DATABASE_URL": "sqlite:///:memory:", "GEMINI_API_KEY": None})
+    app = create_app("testing", {"DATABASE_URL": database_url(), "GEMINI_API_KEY": None})
     yield app
     app.extensions["database"].dispose()
 

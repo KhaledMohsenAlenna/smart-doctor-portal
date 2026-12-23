@@ -11,6 +11,7 @@ from backend.app import load_config, load_environment
 from backend.daos.base_dao import BaseDAO
 from backend.daos.database import Database
 from backend.daos.slot_dao import SlotDAO
+from backend.migrations import migrate
 from backend.services.knowledge_governance_service import KnowledgeGovernanceService
 from backend.services.schedule_service import ScheduleService
 from backend.models import (
@@ -235,19 +236,17 @@ def seed_knowledge(database, config, clinic, admin_user):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Idempotent seed for the Doctor Appointment & Patient Portal.")
     parser.add_argument("--config", default=None, help="development | testing | production")
-    parser.add_argument("--apply-schema", action="store_true", help="Run deployment/schema.sql before seeding.")
+    parser.add_argument("--apply-schema", action="store_true", help="Apply pending migrations (deployment/schema.sql + deployment/migrations) first.")
     args = parser.parse_args(argv)
     load_environment()
     config = load_config(args.config)
     database = Database(config["DATABASE_URL"])
     password = os.environ.get("SEED_DEFAULT_PASSWORD", config["SEED_DEFAULT_PASSWORD"])
     try:
-        if database.is_sqlite:
-            database.create_tables()
-            log("SQLite tables created from the models")
-        elif args.apply_schema:
-            database.apply_sql_script((PROJECT_ROOT / "deployment" / "schema.sql").read_text(encoding="utf-8"))
-            log("schema applied")
+        if database.is_sqlite or args.apply_schema:
+            applied = migrate(database)
+            log("SQLite tables created from the models" if database.is_sqlite
+                else f"migrations applied: {', '.join(applied) or 'none (up to date)'}")
         with database.transaction():
             clinics, doctors, patients, admin_user = seed_people(database, password)
             seed_schedule(database, config, clinics, doctors, patients)

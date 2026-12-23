@@ -1,5 +1,18 @@
 name: doctor-appointment-portal
 
+# Usage (from the project root):
+#   docker compose -f deployment/docker-compose.yml --env-file .env up -d --build        db + app
+#   docker compose -f deployment/docker-compose.yml --profile test run --rm tests          full suite on PostgreSQL
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: deployment/Dockerfile
+  image: cliniccare-app:latest
+  depends_on:
+    db:
+      condition: service_healthy
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -15,13 +28,41 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - portal_pgdata:/var/lib/postgresql/data
-      - ./schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} && psql -U $${POSTGRES_USER} -d $${POSTGRES_DB} -tAc \"SELECT 1 FROM pg_extension WHERE extname = 'vector'\" | grep -q 1"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 10s
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      FLASK_CONFIG: ${FLASK_CONFIG:-production}
+      SECRET_KEY: ${SECRET_KEY:-}  # production config refuses to start without it
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+    command: ["sh", "-c", "python deployment/migrate.py && exec gunicorn --bind 0.0.0.0:8000 --workers 3 --threads 4 --timeout 60 --access-logfile - 'backend.app:create_app()'"]
+    ports:
+      - "${APP_PORT:-8000}:8000"
+
+  tests:
+    <<: *app
+    profiles: ["test"]
+    environment:
+      TEST_POSTGRES_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/portal_test
+    healthcheck:
+      disable: true
+    volumes:  # run the working tree's code without rebuilding the image
+      - ../src:/app/src:ro
+      - ../tests:/app/tests:ro
+      - ../deployment:/app/deployment:ro
+      - ../pytest.ini:/app/pytest.ini:ro
+    command: ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
 volumes:
   portal_pgdata:
