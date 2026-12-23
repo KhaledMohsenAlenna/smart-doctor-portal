@@ -114,12 +114,14 @@ class AccountService:
         return token
 
     def _send_email(self, user, kind, link, **context):
+        if not user.email:
+            return False  # phone-only account: codes go by SMS / WhatsApp instead
         sender = self._senders.get(Channel.EMAIL)
         if sender is None:
             logger.warning("account_email_not_sent kind=%s reason=email_channel_not_configured", kind)
             return False
         patient = self._patients.find_by_user_id(user.user_id)
-        name = patient.full_name if patient else user.email
+        name = patient.full_name if patient else user.login_name
         subject, body = notification_templates.render(kind, user.preferred_language or "en", name=name, link=link,
                                                       **context)
         try:
@@ -137,7 +139,7 @@ class AccountService:
         now = now or utcnow()
         with self._database.transaction():
             user = self._users.find_by_id(user_id)
-            if user is None or user.email_verified_at is not None:
+            if user is None or not user.email or user.email_verified_at is not None:
                 return False
             raw = self._issue(user, TokenType.VERIFY_EMAIL, now)
         return self._send_email(user, "VERIFY_EMAIL", self._link("auth.verify_email_link", raw),

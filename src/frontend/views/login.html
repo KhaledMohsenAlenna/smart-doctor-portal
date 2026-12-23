@@ -8,12 +8,14 @@
     {% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
     <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label class="label" for="email">{{ t('Email') }}</label>
-      <input type="email" id="email" name="email" dir="ltr" value="{{ email }}" autocomplete="username" required autofocus>
+      <label class="label" for="identifier">{{ t('Email or mobile number') }}</label>
+      <input type="text" id="identifier" name="identifier" dir="ltr" value="{{ email }}" autocomplete="username"
+             inputmode="email" maxlength="255" required autofocus>
       <label class="label" for="password">{{ t('Password') }}</label>
       <input type="password" id="password" name="password" autocomplete="current-password" required>
       <button class="btn btn-primary btn-block" type="submit">{{ t('Log in') }}</button>
     </form>
+    <a class="btn btn-block" href="{{ url_for('auth.login_code', next=request.args.get('next')) }}">{{ t('Sign in with a code sent to my mobile') }}</a>
     <p class="muted small center"><a href="{{ url_for('auth.forgot_password') }}">{{ t('Forgot your password?') }}</a></p>
     <p class="muted small center">{{ t('New patient?') }} <a href="{{ url_for('auth.register') }}">{{ t('Create an account') }}</a></p>
   </section>

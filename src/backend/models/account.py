@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -12,9 +12,15 @@ from .exceptions import InvalidStateException
 
 class User(Base):
     __tablename__ = "users"
+    # a mobile number (E.164) identifies at most one account; e-mail is optional for phone-first patients
+    __table_args__ = (
+        Index("uq_users_phone", "phone_e164", unique=True, postgresql_where=text("phone_e164 IS NOT NULL"),
+              sqlite_where=text("phone_e164 IS NOT NULL")),
+        CheckConstraint("email IS NOT NULL OR phone_e164 IS NOT NULL", name="ck_users_identifier"),
+    )
 
     user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, unique=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[Role] = mapped_column(enum_column_type(Role), nullable=False)
     status: Mapped[AccountStatus] = mapped_column(
@@ -26,6 +32,8 @@ class User(Base):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     preferred_language: Mapped[str] = mapped_column(String(2), nullable=False, default="en")
     erased_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    phone_e164: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    phone_verified_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
 
     MAX_FAILED_LOGINS = 5
     LOCK_MINUTES = 15
@@ -37,6 +45,19 @@ class User(Base):
     @staticmethod
     def normalize_email(email):
         return (email or "").strip().lower()
+
+    @property
+    def has_usable_password(self):
+        """False for desk-registered or phone-only accounts ("!" + random): they sign in with a one-time code."""
+        return bool(self.password_hash) and not self.password_hash.startswith("!")
+
+    @property
+    def contact_verified(self):
+        return self.email_verified_at is not None or self.phone_verified_at is not None
+
+    @property
+    def login_name(self):
+        return self.email or self.phone_e164 or f"user-{self.user_id}"
 
     def verify_password(self, plain):
         if not plain or not self.password_hash:

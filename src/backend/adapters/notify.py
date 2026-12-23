@@ -7,8 +7,10 @@ NOTIFY_WHATSAPP_BACKEND   none (default) | console | twilio | meta   (meta = Wha
 Every sender exposes send(OutgoingMessage) and raises DeliveryError(reason) on failure. Reasons are short codes
 (timeout, http_401, smtp_auth ...): message bodies, recipients and credentials are never logged or stored.
 SMS text is capped to one segment: 160 characters (GSM-7) or 70 when it needs Unicode (Arabic).
-WhatsApp note: outside a 24-hour customer-service window Meta only delivers pre-approved templates; configure the
-templates in WhatsApp Manager with the same wording as services/notification_templates.py.
+WhatsApp: outside the 24-hour customer-service window Meta only delivers pre-approved templates. A message that
+carries a TemplateMessage is sent as a template (Meta: name + language + body parameters + quick-reply payloads;
+Twilio: ContentSid + ContentVariables); otherwise as free text. services/messaging.py decides which one is allowed.
+send() returns the provider's message id (Meta wamid / Twilio SID / console-N) for receipts and support look-ups.
 """
 import base64
 import json
@@ -20,7 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
-from dataclasses import dataclass
+import itertools
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import make_msgid
 
@@ -41,11 +44,25 @@ class DeliveryError(Exception):
 
 
 @dataclass
+class TemplateMessage:
+    """A pre-approved WhatsApp template. params fill {{1}}..{{n}} of the body in order; buttons are quick-reply
+    payloads (index 0, 1, ...); url_button fills the dynamic part of a URL / copy-code button (authentication)."""
+    kind: str
+    name: str = ""
+    language: str = "en"
+    params: list = field(default_factory=list)
+    buttons: list = field(default_factory=list)
+    url_button: str = ""
+    content_sid: str = ""
+
+
+@dataclass
 class OutgoingMessage:
     channel: Channel
     to: str
     body: str
     subject: str = ""
+    template: TemplateMessage = None
 
 
 def sms_cap(text):
@@ -75,6 +92,7 @@ class ConsoleSender:
         self.channel = channel
         self.outbox = deque(maxlen=keep)
         self.reveal = reveal
+        self._ids = itertools.count(1)
 
     def send(self, message):
         self.outbox.append(message)
@@ -82,9 +100,10 @@ class ConsoleSender:
             logger.info("notify_console channel=%s to=%s subject=%r\n%s", message.channel.value, mask(message.to),
                         message.subject, message.body)
         else:
-            logger.info("notify_console channel=%s to=%s subject=%r body_chars=%d (body redacted)",
-                        message.channel.value, mask(message.to), message.subject, len(message.body or ""))
-        return "console"
+            logger.info("notify_console channel=%s to=%s subject=%r template=%s body_chars=%d (body redacted)",
+                        message.channel.value, mask(message.to), message.subject,
+                        message.template.name if message.template else "-", len(message.body or ""))
+        return f"console-{self.channel.value.lower()}-{next(self._ids)}"
 
 
 class SmtpSender:
@@ -143,13 +162,20 @@ class TwilioSender:
 
     def send(self, message):
         prefix = "whatsapp:" if self._whatsapp else ""
-        body = message.body if self._whatsapp else sms_cap(message.body)
-        data = urllib.parse.urlencode({"To": prefix + message.to, "From": prefix + self._from, "Body": body}).encode()
-        request = urllib.request.Request(self._url, data=data, method="POST", headers={
-            "Authorization": f"Basic {self._auth}", "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json", "User-Agent": _USER_AGENT})
-        _http(request, self._timeout)
-        return "twilio"
+        fields = {"To": prefix + message.to, "From": prefix + self._from}
+        template = message.template
+        if self._whatsapp and template is not None and template.content_sid:
+            values = list(template.params) + ([template.url_button] if template.url_button else [])
+            fields["ContentSid"] = template.content_sid
+            fields["ContentVariables"] = json.dumps({str(index): str(value) for index, value in
+                                                    enumerate(values, start=1)}, ensure_ascii=False)
+        else:
+            fields["Body"] = message.body if self._whatsapp else sms_cap(message.body)
+        request = urllib.request.Request(self._url, data=urllib.parse.urlencode(fields).encode(), method="POST",
+                                         headers={"Authorization": f"Basic {self._auth}",
+                                                  "Content-Type": "application/x-www-form-urlencoded",
+                                                  "Accept": "application/json", "User-Agent": _USER_AGENT})
+        return str(_http(request, self._timeout).get("sid") or "twilio")
 
 
 class WhatsAppCloudSender:
@@ -161,13 +187,31 @@ class WhatsAppCloudSender:
         self._token, self._timeout = token, timeout
         self.channel = Channel.WHATSAPP
 
+    @staticmethod
+    def template_payload(template):
+        components = []
+        if template.params:
+            components.append({"type": "body", "parameters": [{"type": "text", "text": str(value)[:1024]}
+                                                              for value in template.params]})
+        for index, payload in enumerate(template.buttons):
+            components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
+                               "parameters": [{"type": "payload", "payload": str(payload)[:256]}]})
+        if template.url_button:
+            components.append({"type": "button", "sub_type": "url", "index": str(len(template.buttons)),
+                               "parameters": [{"type": "text", "text": str(template.url_button)[:15]}]})
+        return {"name": template.name, "language": {"code": template.language}, "components": components}
+
     def send(self, message):
-        payload = {"messaging_product": "whatsapp", "to": message.to.lstrip("+"), "type": "text",
-                   "text": {"preview_url": False, "body": message.body[:4096]}}
+        payload = {"messaging_product": "whatsapp", "to": message.to.lstrip("+")}
+        if message.template is not None and message.template.name:
+            payload.update(type="template", template=self.template_payload(message.template))
+        else:
+            payload.update(type="text", text={"preview_url": False, "body": message.body[:4096]})
         request = urllib.request.Request(self._url, data=json.dumps(payload).encode(), method="POST", headers={
             "Authorization": f"Bearer {self._token}", "Content-Type": "application/json", "User-Agent": _USER_AGENT})
-        _http(request, self._timeout)
-        return "meta"
+        response = _http(request, self._timeout)
+        messages = response.get("messages") or [{}]
+        return str(messages[0].get("id") or "meta")
 
 
 def _build(channel, backend, config):

@@ -194,11 +194,23 @@ class PrivacyService:
             raise NotFoundException("Patient profile not found.")
         return patient
 
-    def check_password(self, user_id, password):
+    def check_password(self, user_id, secret):
+        """Re-checks identity before export / deletion: the password, or for an account without one (made at the
+        desk or by code) a REAUTH code sent to its mobile."""
         user = self._users.find_by_id(user_id)
-        if user is None or not password or not user.verify_password(password):
+        if user is not None and not user.has_usable_password and user.phone_e164:
+            from ..models import OtpPurpose
+            from .otp_service import OtpService
+
+            OtpService(self._database, self._config).verify(user.phone_e164, OtpPurpose.REAUTH, secret)
+            return user
+        if user is None or not secret or not user.verify_password(secret):
             raise ValidationException("The password is not correct.")
         return user
+
+    def uses_code(self, user_id):
+        user = self._users.find_by_id(user_id)
+        return user is not None and not user.has_usable_password and bool(user.phone_e164)
 
     def export(self, actor, now=None):
         """Everything the portal stores about the signed-in patient, as a JSON-ready dict. Audited."""
@@ -228,9 +240,10 @@ class PrivacyService:
         return {
             "generated_at": _iso(now),
             "notice_version": self.version,
-            "account": {"user_id": user.user_id, "email": user.email, "role": user.role.value,
-                        "preferred_language": user.preferred_language,
-                        "email_verified_at": _iso(user.email_verified_at)},
+            "account": {"user_id": user.user_id, "email": user.email, "mobile": user.phone_e164,
+                        "role": user.role.value, "preferred_language": user.preferred_language,
+                        "email_verified_at": _iso(user.email_verified_at),
+                        "mobile_verified_at": _iso(user.phone_verified_at)},
             "profile": {"patient_id": patient.patient_id, "full_name": patient.full_name, "phone": patient.phone,
                         "date_of_birth": _iso(patient.date_of_birth) if patient.date_of_birth else None},
             "family_members": [{"dependent_id": item.dependent_id, "full_name": item.full_name,
@@ -242,6 +255,7 @@ class PrivacyService:
                               "doctor": item.slot.doctor.full_name if item.slot and item.slot.doctor else None,
                               "for": item.visitor_name, "booking_channel": item.booking_channel.value,
                               "created_at": _iso(item.created_at), "cancelled_at": _iso(item.cancelled_at),
+                              "confirmed_at": _iso(item.confirmed_at),
                               "cancel_reason": item.cancel_reason} for item in appointments],
             "notifications": [{"type": item.type.value, "channel": item.channel.value, "status": item.status.value,
                                "created_at": _iso(item.created_at), "sent_at": _iso(item.sent_at)}
@@ -347,6 +361,16 @@ class PrivacyService:
             token.used_at = now
         for purpose in ConsentPurpose:
             self.record(user_id, purpose, False, recorded_by=None if by_user_id == user_id else by_user_id)
+        phones = {phone for phone in (user.phone_e164, patient.phone) if phone}
+        if phones:  # two-way messaging traces of this number
+            from ..models import InboundMessage, MessagePrompt, OtpCode, OutboundMessage
+
+            session.execute(delete(InboundMessage).where(InboundMessage.from_phone.in_(phones)))
+            session.execute(delete(MessagePrompt).where(MessagePrompt.phone_e164.in_(phones)))
+            session.execute(delete(OutboundMessage).where(OutboundMessage.to_phone.in_(phones)))
+            session.execute(delete(OtpCode).where(OtpCode.phone_e164.in_(phones)))
+        user.phone_e164 = None
+        user.phone_verified_at = None
         patient.full_name = f"Deleted patient #{patient.patient_id}"
         patient.phone = None
         patient.date_of_birth = None

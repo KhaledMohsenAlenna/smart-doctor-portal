@@ -13,12 +13,13 @@ from sqlalchemy import select
 
 from ..adapters.notify import DeliveryError, OutgoingMessage
 from ..daos.base_dao import BaseDAO
-from ..models import (Appointment, AppointmentStatus, Dependent, SlotStatus, User,
+from ..models import (Appointment, AppointmentStatus, Channel, Dependent, PromptKind, SlotStatus, User,
                       WaitlistEntry, WaitlistStatus, utcnow)
 from ..models.base import to_local
 from ..models.exceptions import ConflictException, NotFoundException, SlotUnavailableException
 from . import notification_templates
 from .audit_service import AuditService
+from .messaging import build_phone_message, open_prompt, prompt_buttons
 from .notification_service import address_for, configured_channels
 
 logger = logging.getLogger(__name__)
@@ -214,11 +215,13 @@ class WaitlistService:
                 self.offer_slot(slot, now)
         return expired
 
-    def _message(self, entry, channel):
+    def _message(self, entry, channel, now=None):
+        """(OutgoingMessage, prompt) for one channel, or (None, None) when it cannot be sent there."""
+        now = now or utcnow()
         user = self._session.get(User, entry.patient.user_id)
         address = address_for(channel, user, entry.patient)
         if not address or entry.offered_slot is None:
-            return None
+            return None, None
         doctor = entry.doctor
         zone = doctor.clinic.timezone
         local = to_local(entry.offered_slot.starts_at, zone)
@@ -228,11 +231,20 @@ class WaitlistService:
         context = {"doctor": doctor.full_name, "clinic": doctor.clinic.name, "date": f"{local:%Y-%m-%d}",
                    "time": f"{local:%H:%M}", "timezone": zone, "hold_until": f"{until:%H:%M}",
                    "link": f"{base}/book/{entry.offered_slot_id}", "name": entry.patient.full_name}
-        if channel.value == "EMAIL":
+        if channel == Channel.EMAIL:
             subject, body = notification_templates.render("WAITLIST_OFFER", language, **context)
-        else:
-            subject, body = "", notification_templates.short_text("WAITLIST_OFFER", language, **context)
-        return OutgoingMessage(channel, address, body, subject)
+            return OutgoingMessage(channel, address, body, subject), None
+        prompt = open_prompt(self._session, address, channel, PromptKind.WAITLIST_OFFER, now, entry_id=entry.entry_id)
+        body = notification_templates.short_text("WAITLIST_OFFER", language, reply_hint=True,
+                                                 hint_first=channel == Channel.SMS, **context)
+        params = (entry.patient.full_name, doctor.full_name, context["date"], context["time"], context["hold_until"])
+        message, reason = build_phone_message(self._config, self._session, channel, address, body, "WAITLIST_OFFER",
+                                              language, params, prompt_buttons(prompt), now=now)
+        if message is None:
+            self._session.delete(prompt)
+            logger.info("waitlist_offer_skipped entry=%s channel=%s reason=%s", entry.entry_id, channel.value, reason)
+            return None, None
+        return message, prompt
 
     def dispatch_offers(self, now=None):
         """Sends each live, not yet notified offer on every configured channel. Returns {"sent", "failed"}."""
@@ -248,13 +260,20 @@ class WaitlistService:
             for entry in self._session.execute(statement).unique().scalars().all():
                 delivered = False
                 for channel in configured_channels(self._config):
-                    sender, message = self._senders.get(channel), self._message(entry, channel)
-                    if sender is None or message is None:
+                    sender = self._senders.get(channel)
+                    if sender is None:
+                        continue
+                    message, prompt = self._message(entry, channel, now)
+                    if message is None:
                         continue
                     try:
-                        sender.send(message)
+                        provider_id = sender.send(message)
                         delivered = True
+                        if prompt is not None:
+                            prompt.provider_message_id = str(provider_id or "")[:120] or None
                     except DeliveryError as error:
+                        if prompt is not None:
+                            self._session.delete(prompt)
                         logger.warning("waitlist_offer_delivery_failed entry=%s channel=%s reason=%s",
                                        entry.entry_id, channel.value, error.reason)
                 entry.notify_attempts = (entry.notify_attempts or 0) + 1

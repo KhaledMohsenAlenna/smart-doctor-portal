@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Sign in with a code') }}{% endblock %}
+{% block content %}
+<div class="auth-layout">
+  <section class="card narrow" aria-labelledby="code-title">
+    <h1 class="page-title" id="code-title">{{ t('Sign in with a code') }}</h1>
+    <p class="muted small">{{ t('Registered at the clinic by phone or at the desk? Use the mobile number you gave them. We send a 6-digit code by SMS or WhatsApp.') }}</p>
+    {% if error %}<div class="banner banner-error" role="alert">{{ error }}</div>{% endif %}
+    <form method="POST" action="{{ url_for('auth.login_code', next=request.args.get('next')) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="label" for="phone">{{ t('Mobile number') }}</label>
+      <input type="tel" id="phone" name="phone" dir="ltr" inputmode="tel" autocomplete="tel" maxlength="20"
+             placeholder="01001234567" required autofocus>
+      <button class="btn btn-primary btn-block" type="submit">{{ t('Send me a code') }}</button>
+    </form>
+    <p class="muted small center"><a href="{{ url_for('auth.login') }}">{{ t('Log in with a password instead') }}</a></p>
+  </section>
+</div>
+{% endblock %}

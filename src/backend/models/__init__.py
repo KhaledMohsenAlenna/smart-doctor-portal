@@ -29,7 +29,11 @@ from .enums import (
     SlotStatus,
     TokenType,
     WaitlistStatus,
+    OtpPurpose,
+    PromptKind,
+    ReplyIntent,
 )
+from .messaging import InboundMessage, MessagePrompt, OtpCode, OutboundMessage
 from .knowledge import EMBEDDING_DIMENSIONS, KnowledgeChunk, KnowledgeDocument
 from .insurance import ClinicInsurer, DoctorInsurer, Insurer
 from .profiles import ClinicAdmin, Dependent, Doctor, Patient, SupportStaff
@@ -69,6 +73,10 @@ ENTITY_CLASSES = (
     WaitlistEntry,
     Consent,
     WorkerHeartbeat,
+    OtpCode,
+    MessagePrompt,
+    InboundMessage,
+    OutboundMessage,
 )
 
 __all__ = [
@@ -114,6 +122,13 @@ __all__ = [
     "WorkerHeartbeat",
     "ConsentPurpose",
     "ConsentMethod",
+    "OtpCode",
+    "MessagePrompt",
+    "InboundMessage",
+    "OutboundMessage",
+    "OtpPurpose",
+    "PromptKind",
+    "ReplyIntent",
     "ConflictCause",
     "ConflictStatus",
     "Role",

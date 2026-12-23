@@ -18,6 +18,7 @@ import time
 from .adapters.notify import senders_for
 from .models import utcnow
 from .services.notification_service import NotificationService
+from .services.messaging import ReplyService
 from .services.waitlist_service import WaitlistService
 from .services.worker_health import WorkerHealth, default_worker_id
 
@@ -34,6 +35,7 @@ def run_once(app, purge=True):
                    "offers_expired": waitlist.expire_offers()}
         summary["offers"] = waitlist.dispatch_offers()
         summary.update(service.dispatch_due())
+        summary["replies"] = ReplyService(database, app.config, senders).dispatch_outbound()
         if purge:
             summary["purged"] = service.purge_expired()
         return summary

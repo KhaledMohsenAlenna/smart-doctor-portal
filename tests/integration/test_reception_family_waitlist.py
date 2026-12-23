@@ -111,8 +111,8 @@ def test_find_patients_by_exact_phone_or_clinic_name(app, database, data, recept
         assert service.find_patients(actor, "ab") == []
 
 
-def test_register_phone_patient_without_email_gets_no_e_mail_and_cannot_sign_in(app, database, data, login,
-                                                                                reception):
+def test_register_phone_patient_without_email_has_no_placeholder_and_no_password(app, database, data, login,
+                                                                                 reception):
     client = login(reception)
     response = client.post("/reception/patients", data={"csrf_token": CSRF_TOKEN, "full_name": "Samir Phone",
                                                         "phone": "0100 111 2222", "language": "ar",
@@ -121,7 +121,8 @@ def test_register_phone_patient_without_email_gets_no_e_mail_and_cannot_sign_in(
     with app.app_context():
         patient = database.session.execute(select(Patient).where(Patient.full_name == "Samir Phone")).scalar_one()
         user = database.session.get(User, patient.user_id)
-        assert patient.phone == "01001112222" and user.email.endswith("@patients.invalid")
+        assert patient.phone == "+201001112222" and user.email is None
+        assert user.phone_e164 == "+201001112222" and user.phone_verified_at is None
         assert not user.verify_password("") and user.preferred_language == "ar"
     duplicate = client.post("/reception/patients", data={"csrf_token": CSRF_TOKEN, "full_name": "Again",
                                                          "phone": "01001112222", "consent_verbal": "yes"})

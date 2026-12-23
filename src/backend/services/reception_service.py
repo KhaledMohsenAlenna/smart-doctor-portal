@@ -25,6 +25,7 @@ from .audit_service import AuditService
 from .booking_service import BookingService
 from .family_service import FamilyService
 from .no_show import risk_for
+from .phone import normalize_phone as to_e164
 from .privacy_service import PrivacyService
 from .validation import parse_iso_date, required_text
 
@@ -34,9 +35,12 @@ MAX_RESULTS = 20
 
 
 def normalize_phone(value):
+    """E.164 when the input is a valid mobile (services/phone.py), else the cleaned digits (searches still work)."""
+    e164 = to_e164(value)
+    if e164:
+        return e164
     digits = re.sub(r"[\s\-()]", "", value or "")
-    digits = digits.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-    return digits
+    return digits.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
 
 
 def has_real_email(email):
@@ -152,7 +156,7 @@ class ReceptionService:
         exact = []
         if PHONE.match(phone):
             exact = self._session.execute(select(Patient, User).join(User, Patient.user_id == User.user_id)
-                                          .where(Patient.phone == phone)).all()
+                                          .where(or_(Patient.phone == phone, User.phone_e164 == phone))).all()
         elif "@" in query:
             exact = self._session.execute(select(Patient, User).join(User, Patient.user_id == User.user_id)
                                           .where(User.email == User.normalize_email(query))).all()
@@ -178,9 +182,9 @@ class ReceptionService:
         self.clinic_id(actor)
         now = now or utcnow()
         name = required_text(data, "full_name", 120)
-        phone = normalize_phone(data.get("phone"))
-        if not PHONE.match(phone):
-            raise ValidationException("Enter the patient's mobile number (8 to 15 digits).")
+        phone = to_e164(data.get("phone"))
+        if not phone:
+            raise ValidationException("Enter the patient's mobile number, e.g. 01001234567 or +201001234567.")
         email = User.normalize_email(data.get("email") or "")[:255]
         if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             raise ValidationException("Enter a valid e-mail address, or leave it empty.")
@@ -188,11 +192,14 @@ class ReceptionService:
             raise ValidationException("Tell the patient how the clinic uses their data and tick the consent box "
                                       "once they agree.")
         with self._database.transaction():
-            if self._session.execute(select(Patient).where(Patient.phone == phone)).first():
+            if self._session.execute(select(Patient).where(Patient.phone == phone)).first() or \
+                    self._session.execute(select(User).where(User.phone_e164 == phone)).first():
                 raise ConflictException("A patient with this mobile number already exists: search for them instead.")
             if email and self._session.execute(select(User).where(User.email == email)).first():
                 raise ConflictException("This e-mail already has an account: search for the patient instead.")
-            user = User(email=email or f"phone-{phone.lstrip('+')}-{secrets.token_hex(4)}@{NO_EMAIL_DOMAIN}",
+            # no placeholder e-mail: the mobile is the identifier; the patient claims the record by signing in
+            # with a code sent to it (or with the set-password link when an e-mail was given)
+            user = User(email=email or None, phone_e164=phone,
                         password_hash="!" + secrets.token_hex(16),  # unusable until the patient sets a password
                         role=Role.PATIENT, status=AccountStatus.ACTIVE, failed_logins=0,
                         preferred_language="ar" if data.get("language") == "ar" else "en")

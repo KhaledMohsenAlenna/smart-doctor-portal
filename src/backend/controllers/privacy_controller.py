@@ -113,11 +113,34 @@ def account():
     service = _service()
     clinic_id = actor.clinic_id or current_app.config.get("DEFAULT_CLINIC_ID", 1)
     return render_template("account_privacy.html", history=service.consent_history(actor.user_id),
+                           uses_code=service.uses_code(actor.user_id),
                            ai_opt_in=service.ai_opt_in(actor.user_id),
                            ai_available=service.deployment_allows_external_ai() and
                            service.clinic_allows_external_ai(clinic_id),
                            has_required=service.has_required(actor.user_id),
                            version=notice_version(current_app.config))
+
+
+@privacy_bp.post("/account/privacy/code")
+@role_required(Role.PATIENT)
+def send_code():
+    """Accounts without a password confirm export / deletion with a code sent to their mobile."""
+    from ..adapters.notify import senders_for
+    from ..daos.user_dao import UserDAO
+    from ..models import OtpPurpose
+    from ..services.otp_service import OtpDeliveryException, OtpService, check_send_limits
+
+    user = UserDAO(database()).find_by_id(require_actor().user_id)
+    if user is None or not user.phone_e164:
+        return redirect(url_for("privacy.account"))
+    check_send_limits(user.phone_e164)
+    try:
+        OtpService(database(), current_app.config, senders_for(current_app)).issue(
+            user.phone_e164, OtpPurpose.REAUTH, user=user, ip_address=rate_limit.client_ip())
+        flash("A code is on its way to your mobile. Enter it below.", "success")
+    except OtpDeliveryException as failure:
+        flash(failure.message, "error")
+    return redirect(url_for("privacy.account"))
 
 
 @privacy_bp.post("/account/privacy/ai")
@@ -153,9 +176,12 @@ def export():
 def delete():
     actor = require_actor()
     service = _service()
-    preview = {**service.erasure_preview(actor), "password_label": "Your password",
-               "password_autocomplete": "current-password",
-               "password_hint": "We ask for it again because this cannot be undone."}
+    code = service.uses_code(actor.user_id)
+    preview = {**service.erasure_preview(actor),
+               "password_label": "Code sent to your mobile" if code else "Your password",
+               "password_autocomplete": "one-time-code" if code else "current-password",
+               "password_hint": ("Use 'Send me a code' on the Privacy & data page first. The code works once."
+                                 if code else "We ask for it again because this cannot be undone.")}
 
     def apply(_payload):
         rate_limit.check(ERASE_USER)

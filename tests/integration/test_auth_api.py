@@ -73,7 +73,7 @@ def test_failed_login_page_shows_error(app, data):
     with client.session_transaction() as session:
         session["csrf_token"] = "token"
     response = client.post("/login", data={"csrf_token": "token", "email": "patient@test.local", "password": "bad"})
-    assert response.status_code == 401 and b"Invalid email or password" in response.data
+    assert response.status_code == 401 and b"Invalid email, mobile number or password" in response.data
 
 
 def test_pages_redirect_to_login_when_logged_out(app, data):

@@ -67,7 +67,8 @@ def register_patient():
         AccountService(database(), current_app.config, senders_for(current_app)).request_password_reset(email)
         flash(f"{view['full_name']} was registered. We e-mailed them a link to set their password.", "success")
     else:
-        flash(f"{view['full_name']} was registered.", "success")
+        flash(f"{view['full_name']} was registered. They can sign in later with a code sent to their mobile "
+              "(Log in → Sign in with a code).", "success")
     return redirect(url_for("reception.new_booking", patient_id=view["patient_id"]))
 
 

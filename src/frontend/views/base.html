@@ -31,13 +31,19 @@
     </nav>
   </header>
   <main class="page {% block page_class %}{% endblock %}">
-    {% if needs_email_verification() %}
+    {% set verify_kind = needs_email_verification() %}
+    {% if verify_kind == 'email' %}
     <div class="banner banner-info verify-banner" role="status">
       <span>{{ t('Confirm your e-mail to book appointments. Open the link we sent you.') }}</span>
       <form method="POST" action="{{ url_for('auth.resend_verification') }}" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-small">{{ t('Send the link again') }}</button>
       </form>
+    </div>
+    {% elif verify_kind == 'phone' and has_endpoint('auth.verify_phone') %}
+    <div class="banner banner-info verify-banner" role="status">
+      <span>{{ t('Confirm your mobile number to book appointments.') }}</span>
+      <a class="btn btn-small" href="{{ url_for('auth.verify_phone') }}">{{ t('Enter the code') }}</a>
     </div>
     {% endif %}
     {% with flashes = get_flashed_messages(with_categories=true) %}

@@ -35,9 +35,11 @@ def ops_page():
     absence_doctor = request.args.get("absence_doctor", type=int)
     from ..services.schedule_conflict_service import ScheduleConflictService
 
+    from ..services.messaging import no_show_metrics
     from ..services.worker_health import WorkerHealth
 
     return render_template("admin_ops.html", overview=ops.overview(actor), worker=WorkerHealth(database()).status(),
+                           messaging=no_show_metrics(database(), ops.clinic_id_of(actor)),
                            conflicts=ScheduleConflictService(database(), current_app.config).queue(actor),
                            specialties=directory.list_specialties(), doctors=directory.list_doctors(actor),
                            precheck=ops.specialty_precheck(actor, specialty_id) if specialty_id else None,

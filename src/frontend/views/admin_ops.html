@@ -30,6 +30,24 @@
 </section>
 {% endif %}
 
+{% set m = messaging %}
+<section class="card" aria-labelledby="noshow-title" id="no-show-metrics">
+  <h2 class="card-title" id="noshow-title">{{ t('Reminders and no-shows (WhatsApp / SMS replies)') }} · {{ m.days }} {{ t('days') }}</h2>
+  <div class="kpi-strip">
+    <div class="kpi"><span class="kpi-label">{{ t('Reminders sent') }}</span><strong>{{ m.reminders_sent }}</strong></div>
+    <div class="kpi"><span class="kpi-label">{{ t('Confirmed by reply') }}</span><strong>{{ m.confirmed }}</strong><span class="muted small">{{ pct(m.confirm_rate) }}</span></div>
+    <div class="kpi"><span class="kpi-label">{{ t('Cancelled early by reply') }}</span><strong>{{ m.cancelled_by_reply }}</strong><span class="muted small">{{ t('times freed for others') }}</span></div>
+    <div class="kpi"><span class="kpi-label">{{ t('Waitlist offers taken by reply') }}</span><strong>{{ m.offers_taken_by_reply }}</strong></div>
+  </div>
+  <table class="table">
+    <thead><tr><th scope="col">{{ t('Past visits') }}</th><th scope="col">{{ t('Visits') }}</th><th scope="col">{{ t('No-show rate') }}</th></tr></thead>
+    <tbody>
+      <tr><td>{{ t('Confirmed') }}</td><td>{{ m.visits_confirmed }}</td><td>{{ pct(m.no_show_rate_confirmed) }}</td></tr>
+      <tr><td>{{ t('Not confirmed') }}</td><td>{{ m.visits_unconfirmed }}</td><td>{{ pct(m.no_show_rate_unconfirmed) }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
 <!-- Overview -->
 <section class="card" aria-labelledby="overview-title">
   <h2 class="card-title" id="overview-title">{{ t('Clinic overview') }}</h2>

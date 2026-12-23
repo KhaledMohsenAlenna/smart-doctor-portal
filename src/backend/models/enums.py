@@ -91,6 +91,7 @@ class BookingChannel(str, Enum):
     ONLINE = "ONLINE"
     PHONE = "PHONE"
     WALK_IN = "WALK_IN"
+    WHATSAPP = "WHATSAPP"   # a waitlist offer accepted by replying "1"
 
 
 class Relationship(str, Enum):
@@ -141,3 +142,20 @@ DOMAIN_ENUMS = (
     TokenType,
     Channel,
 )
+
+
+class OtpPurpose(str, Enum):
+    LOGIN = "LOGIN"                  # sign in with a code (also claims a desk-registered record)
+    VERIFY_PHONE = "VERIFY_PHONE"    # prove the mobile number after registration
+    REAUTH = "REAUTH"                # re-check identity before export / deletion (accounts without a password)
+
+
+class PromptKind(str, Enum):
+    REMINDER = "REMINDER"            # 1 = confirm, 2 = cancel
+    WAITLIST_OFFER = "WAITLIST_OFFER"  # 1 = book the held time, 2 = pass it to the next patient
+
+
+class ReplyIntent(str, Enum):
+    CONFIRM = "CONFIRM"
+    CANCEL = "CANCEL"
+    OTHER = "OTHER"

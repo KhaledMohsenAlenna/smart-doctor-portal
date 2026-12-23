@@ -27,10 +27,22 @@
 <section class="card" aria-labelledby="export-title">
   <h2 class="card-title" id="export-title">{{ t('Download my data') }}</h2>
   <p>{{ t('A JSON file with your profile, family members, appointments, notifications, assistant chats, waitlist and consent history.') }}</p>
+  {% if uses_code %}
+  <p class="muted small">{{ t('Your account has no password: confirm it is you with a code sent to your mobile.') }}</p>
+  <form method="POST" action="{{ url_for('privacy.send_code') }}" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit">{{ t('Send me a code') }}</button>
+  </form>
+  {% endif %}
   <form method="POST" action="{{ url_for('privacy.export') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if uses_code %}
+    <label class="label" for="export-password">{{ t('6-digit code') }}</label>
+    <input id="export-password" name="password" class="code-input" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+    {% else %}
     <label class="label" for="export-password">{{ t('Your password') }}</label>
     <input type="password" id="export-password" name="password" autocomplete="current-password" maxlength="128" required>
+    {% endif %}
     <button class="btn btn-primary" type="submit">{{ t('Download my data') }}</button>
   </form>
 </section>
@@ -50,6 +62,12 @@
   </table>
   {% else %}<p class="empty">{{ t('No decisions recorded yet.') }}</p>{% endif %}
   <p class="small"><a href="{{ url_for('privacy.notice') }}">{{ t('Read the privacy notice') }}</a></p>
+</section>
+
+<section class="card" aria-labelledby="password-title">
+  <h2 class="card-title" id="password-title">{{ t('Password') }}</h2>
+  <p>{{ t('Choose a password, or keep signing in with a code sent to your mobile.') if uses_code else t('Change the password you sign in with.') }}</p>
+  <a class="btn" href="{{ url_for('auth.account_password') }}">{{ t('Choose a password') if uses_code else t('Change password') }}</a>
 </section>
 
 <section class="card danger-zone" aria-labelledby="delete-title">

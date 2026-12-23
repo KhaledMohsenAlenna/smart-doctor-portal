@@ -81,6 +81,27 @@ def render(kind, language="en", **context):
     return subject.format_map(values), body.format_map(values)
 
 
-def short_text(kind, language="en", **context):
-    """SMS / WhatsApp version: the body on one line (the sender caps SMS length)."""
-    return " ".join(render(kind, language, **context)[1].split())
+REPLY_HINTS = {
+    "REMINDER": {"en": "Reply 1 to confirm or 2 to cancel.", "ar": "رد بـ 1 للتأكيد أو 2 للإلغاء."},
+    "WAITLIST_OFFER": {"en": "Reply 1 to book it or 2 to pass it on.", "ar": "رد بـ 1 للحجز أو 2 لتركه لغيرك."},
+}
+
+OTP = {
+    "en": "ClinicCare code: {code}. Valid {minutes} min. Never share it.",
+    "ar": "رمز ClinicCare: {code}. صالح {minutes} دقائق. لا تشاركه.",
+}
+
+
+def short_text(kind, language="en", reply_hint=False, hint_first=False, **context):
+    """SMS / WhatsApp version: the body on one line (the sender caps SMS length). reply_hint adds the
+    "reply 1 / 2" instruction when the message opens a prompt (services/messaging.py); hint_first puts it at the
+    start so a one-segment SMS never loses it to truncation."""
+    text = " ".join(render(kind, language, **context)[1].split())
+    if reply_hint and kind in REPLY_HINTS:
+        hint = REPLY_HINTS[kind].get(language) or REPLY_HINTS[kind]["en"]
+        text = f"{hint} {text}" if hint_first else f"{text} {hint}"
+    return text
+
+
+def otp_text(language, code, minutes):
+    return (OTP.get(language) or OTP["en"]).format(code=code, minutes=minutes)

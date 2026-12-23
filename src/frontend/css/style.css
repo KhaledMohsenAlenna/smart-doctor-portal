@@ -390,3 +390,4 @@ textarea:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px;
 .site-footer { text-align: center; padding-block: 16px 24px; font-size: 14px; }
 .site-footer a { display: inline-block; padding-block: 12px; }
 .form-wide { grid-column: 1 / -1; }
+.code-input { font-size: 24px; letter-spacing: 0.4em; text-align: center; max-inline-size: 14rem; }

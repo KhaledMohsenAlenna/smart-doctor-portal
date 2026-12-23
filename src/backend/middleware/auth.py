@@ -107,6 +107,8 @@ def csrf_token():
 def verify_csrf():
     if request.method in SAFE_METHODS:
         return
+    if request.path.startswith("/webhooks/"):
+        return  # provider webhooks carry no cookie; their HMAC signature is verified in webhook_controller
     if request.path.startswith("/api/"):
         if request.headers.get(CSRF_HEADER, "").lower() != CSRF_HEADER_VALUE:
             raise ForbiddenException("Missing anti-CSRF request header.")

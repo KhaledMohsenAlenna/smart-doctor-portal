@@ -149,6 +149,17 @@ class Config:
             "WHATSAPP_CLOUD_TOKEN": _env("WHATSAPP_CLOUD_TOKEN"),
             "WHATSAPP_PHONE_NUMBER_ID": _env("WHATSAPP_PHONE_NUMBER_ID"),
             "NOTIFY_TIMEOUT_SECONDS": int(_env("NOTIFY_TIMEOUT_SECONDS", 10)),
+            # two-way WhatsApp (services/messaging.py, controllers/webhook_controller.py)
+            "WHATSAPP_APP_SECRET": _env("WHATSAPP_APP_SECRET"),        # signs Meta webhooks (X-Hub-Signature-256)
+            "WHATSAPP_VERIFY_TOKEN": _env("WHATSAPP_VERIFY_TOKEN"),    # Meta webhook subscription handshake
+            "WHATSAPP_TEMPLATE_LANG_EN": _env("WHATSAPP_TEMPLATE_LANG_EN", "en"),
+            "WHATSAPP_TEMPLATE_LANG_AR": _env("WHATSAPP_TEMPLATE_LANG_AR", "ar"),
+            "TWILIO_WEBHOOK_URL": _env("TWILIO_WEBHOOK_URL"),          # the exact public URL Twilio posts to
+            "PROMPT_TTL_HOURS": int(_env("PROMPT_TTL_HOURS", 72)),     # how long a "1" / "2" reply can answer
+            # phone-first sign-in (services/otp_service.py)
+            "OTP_CHANNELS": _env("OTP_CHANNELS", "SMS"),               # comma list, tried in order: SMS,WHATSAPP
+            "OTP_TTL_SECONDS": int(_env("OTP_TTL_SECONDS", 300)),
+            "OTP_MAX_ATTEMPTS": int(_env("OTP_MAX_ATTEMPTS", 5)),
             "WAITLIST_OFFER_MINUTES": int(_env("WAITLIST_OFFER_MINUTES", 30)),
             # PDPL 151/2020 (services/privacy_service.py)
             "EXTERNAL_AI_ENABLED": _env_bool("EXTERNAL_AI_ENABLED", True),   # false = no LLM/STT/TTS call at all
@@ -157,7 +168,18 @@ class Config:
             "PRIVACY_CONTACT_EMAIL": _env("PRIVACY_CONTACT_EMAIL"),
             "TTS_VOICE_EN": _env("TTS_VOICE_EN", "en-US-AriaNeural"),  # not read by any engine (legacy edge-tts names)
             "TTS_VOICE_AR": _env("TTS_VOICE_AR", "ar-EG-SalmaNeural"),
-        }
+        } | _template_settings()
+
+
+def _template_settings():
+    """WHATSAPP_TEMPLATE_<KIND> (approved Meta template name) and TWILIO_CONTENT_SID_<KIND> for every message kind."""
+    from .services.messaging import TEMPLATE_KINDS
+
+    values = {}
+    for kind in TEMPLATE_KINDS:
+        values[f"WHATSAPP_TEMPLATE_{kind}"] = _env(f"WHATSAPP_TEMPLATE_{kind}")
+        values[f"TWILIO_CONTENT_SID_{kind}"] = _env(f"TWILIO_CONTENT_SID_{kind}")
+    return values
 
 
 class DevelopmentConfig(Config):
@@ -332,13 +354,16 @@ def _register_controller_blueprints(app):
 
 
 def _needs_email_verification(app, actor):
-    """Patients who have not confirmed their e-mail see a banner with a re-send button (booking needs it)."""
+    """Patients with neither a confirmed e-mail nor a confirmed mobile see a banner (booking needs one of them):
+    "email" (re-send the link) or "phone" (enter / re-send the code). False when nothing is needed."""
     if actor is None or actor.role != Role.PATIENT or not app.config.get("REQUIRE_EMAIL_VERIFICATION", True):
         return False
     from .daos.user_dao import UserDAO
 
     user = UserDAO(app.extensions["database"]).find_by_id(actor.user_id)
-    return user is not None and user.email_verified_at is None
+    if user is None or user.contact_verified:
+        return False
+    return "email" if user.email else "phone"
 
 
 def _welcome(app):

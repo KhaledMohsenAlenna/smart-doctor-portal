@@ -48,6 +48,9 @@ class Appointment(Base):
     booking_channel: Mapped[BookingChannel] = mapped_column(enum_column_type(BookingChannel, length=10),
                                                             nullable=False, default=BookingChannel.ONLINE)
     checked_in_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    # the patient confirmed attendance (reply "1" to a reminder); used for no-show metrics
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    confirmation_channel: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
 
     slot = relationship("AvailabilitySlot", lazy="joined")
     patient = relationship("Patient", lazy="joined")
@@ -66,6 +69,13 @@ class Appointment(Base):
         if self.checked_in_at is not None:
             raise InvalidStateException("The patient is already checked in.")
         self.checked_in_at = now or utcnow()
+
+    def confirm(self, channel, now=None):
+        if self.status != AppointmentStatus.BOOKED:
+            raise InvalidStateException("Only a booked appointment can be confirmed.")
+        if self.confirmed_at is None:
+            self.confirmed_at = now or utcnow()
+            self.confirmation_channel = str(channel)[:10]
 
     def can_transition_to(self, next_status):
         return next_status in self.LEGAL_TRANSITIONS.get(self.status, set())
@@ -118,6 +128,7 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
     sent_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     last_error: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
 
     def _ensure_pending(self):
         if self.status != DeliveryStatus.PENDING:

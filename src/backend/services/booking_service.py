@@ -195,9 +195,9 @@ class BookingService:
         with self._database.transaction():
             if not staff:
                 user = self._users.find_by_id(booker_user_id)
-                if user is None or (self._require_verified_email and user.email_verified_at is None):
-                    raise ForbiddenException("Confirm your e-mail before booking: open the link we sent you, or use "
-                                             "'Send the link again'.")
+                if user is None or (self._require_verified_email and not user.contact_verified):
+                    raise ForbiddenException("Confirm your e-mail or mobile number before booking: open the link we "
+                                             "sent you, or enter the code sent to your mobile.")
             # one booking at a time per patient, otherwise parallel requests all pass the limit below
             self._patients.find_by_id_for_update(patient.patient_id)
             dependent = self.dependent_of(patient, dependent_id)

@@ -17,10 +17,11 @@ from sqlalchemy import delete, exists, select
 from ..adapters.notify import DeliveryError, OutgoingMessage
 from ..daos.notification_dao import NotificationDAO
 from ..models import (Appointment, AppointmentStatus, AvailabilitySlot, Channel, ChatSession, ConfirmationNonce,
-                      DeliveryStatus, HandoffRequest, HandoffStatus, Notification, NotificationType, Patient, Session,
-                      User, utcnow)
+                      DeliveryStatus, HandoffRequest, HandoffStatus, Notification, NotificationType, Patient, PromptKind,
+                      Session, User, utcnow)
 from ..models.base import to_local
 from . import notification_templates
+from .messaging import build_phone_message, open_prompt, phone_of, prompt_buttons
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +35,16 @@ def configured_channels(config):
     return [Channel(name) for name in names if name in Channel.__members__] or [Channel.EMAIL]
 
 
-NO_EMAIL_SUFFIX = "@patients.invalid"  # patients registered by reception without an e-mail
+NO_EMAIL_SUFFIX = "@patients.invalid"  # placeholder addresses of older desk registrations (migration 0006 clears them)
+PROMPT_KINDS = {NotificationType.REMINDER: PromptKind.REMINDER}
 
 
 def address_for(channel, user, patient):
+    """E-mail address or E.164 mobile for the channel, or None when the recipient cannot get it."""
     if channel == Channel.EMAIL:
-        return user.email if user and not user.email.endswith(NO_EMAIL_SUFFIX) else None
-    return (patient.phone or "").replace(" ", "") or None if patient else None
+        email = user.email if user is not None else None
+        return email if email and not email.endswith(NO_EMAIL_SUFFIX) else None
+    return phone_of(user, patient)
 
 
 class NotificationService:
@@ -78,7 +82,8 @@ class NotificationService:
             statement = statement.with_for_update(skip_locked=True)
         return list(self._database.session.execute(statement).scalars().all())
 
-    def _message(self, notification):
+    def _message(self, notification, now):
+        """(OutgoingMessage, None, prompt) or (None, reason, None)."""
         session = self._database.session
         user = session.get(User, notification.recipient_user_id)
         patient = session.execute(select(Patient).where(Patient.user_id == notification.recipient_user_id)
@@ -86,38 +91,56 @@ class NotificationService:
         appointment = session.get(Appointment, notification.appointment_id)
         address = address_for(notification.channel, user, patient)
         if not address or appointment is None:
-            return None
+            return None, "no_address", None
         doctor = appointment.slot.doctor
         zone = doctor.clinic.timezone
         local = to_local(appointment.slot.starts_at, zone)
         base = self._config.get("PUBLIC_BASE_URL", "").rstrip("/")
         language = (user.preferred_language if user else None) or "en"
+        name = patient.full_name if patient else ""
         context = {"doctor": doctor.full_name, "clinic": doctor.clinic.name, "date": f"{local:%Y-%m-%d}",
-                   "time": f"{local:%H:%M}", "timezone": zone, "link": f"{base}/appointments",
-                   "name": patient.full_name if patient else ""}
+                   "time": f"{local:%H:%M}", "timezone": zone, "link": f"{base}/appointments", "name": name}
         kind = notification.type.value
         if notification.channel == Channel.EMAIL:
             subject, body = notification_templates.render(kind, language, **context)
-        else:
-            subject, body = "", notification_templates.short_text(kind, language, **context)
-        return OutgoingMessage(notification.channel, address, body, subject)
+            return OutgoingMessage(notification.channel, address, body, subject), None, None
+        prompt_kind = PROMPT_KINDS.get(notification.type)
+        prompt = open_prompt(session, address, notification.channel, prompt_kind, now,
+                             appointment_id=appointment.appointment_id) if prompt_kind else None
+        body = notification_templates.short_text(kind, language, reply_hint=prompt is not None,
+                                                 hint_first=notification.channel == Channel.SMS, **context)
+        params = (name, doctor.full_name, doctor.clinic.name, context["date"], context["time"])
+        message, reason = build_phone_message(self._config, session, notification.channel, address, body, kind,
+                                              language, params, prompt_buttons(prompt) if prompt else (), now=now)
+        if message is None and prompt is not None:
+            session.delete(prompt)
+            prompt = None
+        return message, reason, prompt
 
     def dispatch_due(self, now=None, limit=BATCH_SIZE):
         """Sends due notifications. Returns {"sent": n, "retry": n, "failed": n}."""
         now = now or utcnow()
         result = {"sent": 0, "retry": 0, "failed": 0}
+        session = self._database.session
         with self._database.transaction():
             for notification in self._due(now, limit):
                 sender = self._senders.get(notification.channel)
-                message = self._message(notification)
-                if sender is None or message is None:
-                    notification.last_error = "channel_not_configured" if sender is None else "no_address"
+                if sender is None:
+                    notification.last_error = "channel_not_configured"
+                    notification.mark_failed()
+                    result["failed"] += 1
+                    continue
+                message, reason, prompt = self._message(notification, now)
+                if message is None:
+                    notification.last_error = reason  # no_address | template_not_configured
                     notification.mark_failed()
                     result["failed"] += 1
                     continue
                 try:
-                    sender.send(message)
+                    provider_id = sender.send(message)
                 except DeliveryError as error:
+                    if prompt is not None:
+                        session.delete(prompt)  # nothing was asked: a later reply must not match it
                     notification.last_error = error.reason
                     delay = RETRY_MINUTES[min(notification.attempts or 0, len(RETRY_MINUTES) - 1)]
                     notification.schedule_retry(now + timedelta(minutes=delay))
@@ -126,6 +149,9 @@ class NotificationService:
                                    notification.notification_id, notification.channel.value, error.reason)
                     continue
                 notification.mark_sent()
+                notification.provider_message_id = str(provider_id or "")[:120] or None
+                if prompt is not None:
+                    prompt.provider_message_id = notification.provider_message_id
                 result["sent"] += 1
         return result
 
