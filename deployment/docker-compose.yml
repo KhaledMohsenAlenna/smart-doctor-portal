@@ -122,6 +122,14 @@ services:
   worker:
     <<: *app
     restart: unless-stopped
+    # the app applies migrations before it turns healthy: the worker never runs against an older schema
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_healthy
     environment:
       <<: *app-env
       WORKER_ID: worker-1
