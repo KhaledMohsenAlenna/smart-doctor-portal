@@ -43,7 +43,9 @@
       {% for a in schedule.appointments %}
         <tr>
           <td>{{ a.start }} – {{ a.end }}</td>
-          <td>{{ a.patient_name }}</td>
+          <td>{{ a.patient_name }}{% if a.guardian %} <span class="muted small">({{ t('guardian') }}: {{ a.guardian }})</span>{% endif %}
+            {% if a.checked_in %}<span class="badge badge-success">{{ t('Checked in') }}</span>{% endif %}
+            {% if a.risk and a.risk.level %}<span class="badge {{ 'badge-danger' if a.risk.level == 'high' else 'badge-warning' }}" title="{{ a.risk.label }}">{{ t('No-show risk') }}: {{ t(a.risk.level) }}</span>{% endif %}</td>
           <td><span class="badge status-{{ a.status|lower }}">{{ a.status.replace('_', '-').title() }}</span></td>
           <td class="actions">
             {% if a.can_update %}

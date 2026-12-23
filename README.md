@@ -80,6 +80,17 @@ The assistant works without any API key (it answers with the matching sentences 
 documents). With a Groq, OpenAI or Gemini key the LLM writes the answer from the same documents;
 providers fail over within `LLM_TOTAL_BUDGET_SECONDS`.
 
+### Roles and screens
+
+| Role | Home | What they do |
+| --- | --- | --- |
+| Patient | `/dashboard` | Assistant (text and voice), find a doctor (filter by insurance), book for themself or a family member, waitlist with held offers, cancel / reschedule |
+| Doctor | `/doctor/workspace` | Day schedule with check-in and no-show risk, working hours, slots, time off (never cancels silently), AI copilot |
+| Reception (`SUPPORT`) | `/reception` | Today's queue, check-in, phone / walk-in registration and booking on behalf (two-step confirmation), schedule-conflict queue |
+| Clinic admin | `/admin/knowledge` | Knowledge base, clinics and doctors, reception accounts, insurance contracts, operations, support queue |
+
+Every write goes through a review page and is audited; every page and query is scoped to the user's clinic.
+
 ### Production checklist
 
 * `FLASK_CONFIG=production` and a random `SECRET_KEY` of 32+ characters (the app refuses to start otherwise).

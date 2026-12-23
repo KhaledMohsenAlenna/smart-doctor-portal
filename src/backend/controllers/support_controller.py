@@ -20,7 +20,7 @@ from ..services.support_ticket_service import (CATEGORIES, MAX_MESSAGE_CHARS, MA
 from .phase5_support import register_status_pages
 from .responses import database, json_body, json_ok
 
-ROLES = (Role.PATIENT, Role.DOCTOR, Role.CLINIC_ADMIN)
+ROLES = (Role.PATIENT, Role.DOCTOR, Role.CLINIC_ADMIN, Role.SUPPORT)
 
 support_bp = Blueprint("support", __name__)
 support_api_bp = Blueprint("support_api", __name__, url_prefix="/api/v1/support")

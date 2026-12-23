@@ -10,7 +10,7 @@ from ..daos.clinic_dao import ClinicDAO
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.specialty_dao import SpecialtyDAO
 from ..daos.user_dao import UserDAO
-from ..models import AccountStatus, BookingPolicy, Clinic, Doctor, Role, Specialty, User, utcnow
+from ..models import AccountStatus, BookingPolicy, Clinic, Doctor, Role, Specialty, SupportStaff, User, utcnow
 from ..models.exceptions import ConflictException, ForbiddenException, NotFoundException, ValidationException
 from .audit_service import AuditService
 from .validation import as_bool, optional_text, required_int, required_text, valid_timezone
@@ -130,6 +130,38 @@ class DoctorDirectoryService:
         return self._doctors.save(Doctor(user_id=user.user_id, clinic_id=profile.clinic_id,
                                          specialty_id=specialty.specialty_id, full_name=full_name, bio=bio,
                                          is_active=True))
+
+    # ---------- reception staff (role SUPPORT) ----------
+    def list_reception(self, actor):
+        from sqlalchemy import select
+
+        profile = self.admin_profile(actor)
+        rows = self._database.session.execute(
+            select(SupportStaff, User).join(User, SupportStaff.user_id == User.user_id)
+            .where(SupportStaff.clinic_id == profile.clinic_id).order_by(SupportStaff.full_name)).all()
+        return [{"user_id": user.user_id, "full_name": staff.full_name, "email": user.email,
+                 "active": user.status == AccountStatus.ACTIVE} for staff, user in rows]
+
+    def add_reception(self, actor, data):
+        """Creates a receptionist of the admin's clinic with no usable password: the caller e-mails a link to set one,
+        so no password is ever chosen or shared by the admin. Returns the new user's e-mail."""
+        import secrets
+
+        profile = self.admin_profile(actor)
+        full_name = required_text(data, "full_name", 120)
+        email = User.normalize_email(required_text(data, "email", 255))
+        if "@" not in email or email.startswith("@") or email.endswith("@"):
+            raise ValidationException("'email' is not a valid e-mail address.")
+        with self._database.transaction():
+            if self._users.find_by_email(email):
+                raise ConflictException("An account with this e-mail already exists.")
+            user = self._users.save(User(email=email, password_hash="!" + secrets.token_hex(16), role=Role.SUPPORT,
+                                         status=AccountStatus.ACTIVE, failed_logins=0, email_verified_at=utcnow()))
+            self._database.session.add(SupportStaff(user_id=user.user_id, clinic_id=profile.clinic_id,
+                                                    full_name=full_name))
+            self._database.session.flush()
+            self._audit.record(actor.user_id, "RECEPTION_STAFF_CREATED", "user", user.user_id)
+        return email
 
     def _own_doctor(self, profile, doctor_id):
         doctor = self._doctors.find_by_id(doctor_id)

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Reception') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">{{ t('Reception') }}</h1>
+  <a class="btn btn-primary" href="{{ url_for('reception.new_booking') }}">{{ t('Book for a patient') }}</a>
+</div>
+
+<section class="card" aria-labelledby="queue-title">
+  <div class="card-head">
+    <h2 class="card-title" id="queue-title">{{ t('Appointments') }} · <span dir="ltr">{{ queue.date }}</span></h2>
+    <nav class="day-nav" aria-label="{{ t('Day') }}">
+      <a class="btn btn-small" href="{{ url_for('reception.console', date=queue.previous_date) }}" rel="prev">{{ t('Previous day') }}</a>
+      <a class="btn btn-small" href="{{ url_for('reception.console') }}">{{ t('Today') }}</a>
+      <a class="btn btn-small" href="{{ url_for('reception.console', date=queue.next_date) }}" rel="next">{{ t('Next day') }}</a>
+    </nav>
+  </div>
+  <p class="muted small">{{ queue.counts.total }} {{ t('appointments') }} · {{ queue.counts.checked_in }} {{ t('checked in and waiting') }} · {{ t('times in') }} {{ queue.timezone }}</p>
+  {% if queue['items'] %}
+  <div class="table-wrap">
+  <table class="table">
+    <caption class="visually-hidden">{{ t('Appointments') }} {{ queue.date }}</caption>
+    <thead><tr><th scope="col">{{ t('Time') }}</th><th scope="col">{{ t('Patient') }}</th><th scope="col">{{ t('Doctor') }}</th>
+      <th scope="col">{{ t('Status') }}</th><th scope="col">{{ t('Actions') }}</th></tr></thead>
+    <tbody>
+    {% for a in queue['items'] %}
+      <tr class="{{ 'row-urgent' if a.conflict else '' }}">
+        <td dir="ltr">{{ a.time }}</td>
+        <td>
+          <strong>{{ a.visitor }}</strong>{% if a.guardian %} <span class="muted small">({{ t('guardian') }}: {{ a.guardian }})</span>{% endif %}
+          {% if a.phone %}<br><a href="tel:{{ a.phone }}" class="small" dir="ltr">{{ a.phone }}</a>{% endif %}
+          {% if a.risk.level %}<br><span class="badge {{ 'badge-danger' if a.risk.level == 'high' else 'badge-warning' }}" title="{{ a.risk.label }}">{{ t('No-show risk') }}: {{ t(a.risk.level) }}</span>{% endif %}
+          {% if a.channel != 'ONLINE' %} <span class="chip">{{ t(a.channel.replace('_', '-').title()) }}</span>{% endif %}
+        </td>
+        <td>{{ a.doctor }}</td>
+        <td>
+          <span class="badge status-{{ a.status|lower }}">{{ t(a.status.replace('_', '-').title()) }}</span>
+          {% if a.checked_in %}<br><span class="badge badge-success">{{ t('Checked in') }} <span dir="ltr">{{ a.checked_in_at }}</span></span>{% endif %}
+          {% if a.conflict %}<br><a class="small" href="#conflicts">{{ t('Schedule conflict') }}</a>{% endif %}
+        </td>
+        <td class="actions">
+          {% if a.can_check_in %}
+          <form method="POST" action="{{ url_for('reception.check_in', appointment_id=a.appointment_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="date" value="{{ queue.date }}">
+            <button class="btn btn-small btn-primary" type="submit">{{ t('Check in') }}</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">{{ t('No appointments on this day.') }}</p>
+  {% endif %}
+</section>
+
+<div class="spaced">
+{% include "partials/conflict_queue.html" %}
+</div>
+{% endblock %}

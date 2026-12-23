@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "partials/confirm.html" import confirm_inline with context %}
+{% block title %}{{ t('Family & waitlist') }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">{{ t('Family & waitlist') }}</h1>
+</div>
+
+<section class="card" aria-labelledby="family-title">
+  <h2 class="card-title" id="family-title">{{ t('Family members') }}</h2>
+  <p class="muted small">{{ t('Book for a child or a parent from your own account. Confirmations and reminders come to you.') }}</p>
+  {% if dependents %}
+  <ul class="plain-list">
+    {% for d in dependents %}
+    <li class="list-row">
+      <span><strong>{{ d.full_name }}</strong> <span class="muted small">{{ t(d.relationship_label) }}{% if d.date_of_birth %} · <span dir="ltr">{{ d.date_of_birth }}</span>{% endif %}</span></span>
+      {{ confirm_inline(url_for('family.remove_dependent', dependent_id=d.dependent_id), t('Remove'),
+                        t('Remove this family member? Their past visits stay in your history.'), t('Yes, remove')) }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">{{ t('No family members yet.') }}</p>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('family.add_dependent') }}" class="form-grid spaced">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="full_name">{{ t('Full name') }}</label>
+      <input id="full_name" name="full_name" required maxlength="120" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="relationship">{{ t('Relationship') }}</label>
+      <select id="relationship" name="relationship" required>
+        {% for value, label in relationships.items() %}<option value="{{ value.value }}">{{ t(label) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="date_of_birth">{{ t('Date of birth (optional)') }}</label>
+      <input id="date_of_birth" name="date_of_birth" type="date">
+    </div>
+    <div class="field field-end">
+      <button type="submit" class="btn btn-primary">{{ t('Add family member') }}</button>
+    </div>
+  </form>
+</section>
+
+<section class="card spaced" id="waitlist" aria-labelledby="waitlist-title">
+  <h2 class="card-title" id="waitlist-title">{{ t('Waitlist') }}</h2>
+  {% if entries %}
+  <ul class="plain-list">
+    {% for e in entries %}
+    <li class="list-row {{ 'row-highlight' if e.offer else '' }}">
+      <span>
+        <strong>{{ e.doctor }}</strong>{% if e.for %} <span class="muted small">{{ t('for') }} {{ e.for }}</span>{% endif %}
+        {% if e.offer %}
+        <br><span class="badge badge-success">{{ t('Time held for you') }}</span>
+        <span class="small">{{ e.offer.label }} · {{ t('held until') }} <span dir="ltr">{{ e.offer.hold_until }}</span></span>
+        {% else %}
+        <br><span class="muted small">{{ t('Waiting for a free time') }}</span>
+        {% endif %}
+      </span>
+      <span class="actions">
+        {% if e.offer %}<a class="btn btn-small btn-primary" href="{{ url_for('booking.confirm_page', slot_id=e.offer.slot_id) }}">{{ t('Book this time') }}</a>{% endif %}
+        {{ confirm_inline(url_for('family.leave_waitlist', entry_id=e.entry_id), t('Leave'),
+                          t('Leave this waitlist?') if not e.offer else t('Decline the held time and leave the waitlist?'), t('Yes, leave')) }}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">{{ t('You are not on any waitlist. Open a doctor\'s page to join theirs.') }}</p>
+  {% endif %}
+</section>
+{% endblock %}

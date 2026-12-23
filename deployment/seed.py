@@ -23,15 +23,20 @@ from backend.models import (
     BookingPolicy,
     Clinic,
     ClinicAdmin,
+    ClinicInsurer,
+    Dependent,
     Doctor,
+    Insurer,
     KnowledgeDocument,
     Patient,
     PublicationStatus,
     RecordAccessPolicy,
     RecordReference,
+    Relationship,
     Role,
     SlotStatus,
     Specialty,
+    SupportStaff,
     User,
     WorkingHours,
     utcnow,
@@ -44,6 +49,8 @@ SLOT_MINUTES = 30
 SEED_DAYS = 10
 
 ADMIN = ("admin@cliniccare.test", 0)
+RECEPTION = ("reception@cliniccare.test", "Nour Reception", 0)
+INSURERS = (("AXA Egypt", "أكسا مصر"), ("Allianz Egypt", "أليانز مصر"), ("MetLife Egypt", "ميتلايف مصر"))
 DOCTORS = (
     ("dr.ahmed@cliniccare.test", "Dr. Ahmed Fathy", 0, 0, "Consultant cardiologist with 12 years of experience."),
     ("dr.sara@cliniccare.test", "Dr. Sara Nabil", 1, 1, "Dermatologist focused on skin allergies and acne care."),
@@ -157,7 +164,23 @@ def seed_people(database, password):
         patient, _ = get_or_create(database, Patient, lambda user=user, full_name=full_name, phone=phone: Patient(
             user_id=user.user_id, full_name=full_name, phone=phone), user_id=user.user_id)
         patients.append(patient)
-    log(f"users: 1 clinic admin, {len(doctors)} doctors, {len(patients)} patients")
+    reception_user, _ = create_user(database, RECEPTION[0], Role.SUPPORT, password)
+    get_or_create(database, SupportStaff, lambda: SupportStaff(user_id=reception_user.user_id, full_name=RECEPTION[1],
+                                                               clinic_id=clinics[RECEPTION[2]].clinic_id),
+                  user_id=reception_user.user_id)
+    for index, (name, name_ar) in enumerate(INSURERS):
+        insurer, _ = get_or_create(database, Insurer, lambda name=name, name_ar=name_ar: Insurer(
+            name=name, name_ar=name_ar, is_active=True), name=name)
+        if index < 2:  # the first clinic has contracts with the first two insurers
+            get_or_create(database, ClinicInsurer, lambda insurer=insurer: ClinicInsurer(
+                clinic_id=clinics[0].clinic_id, insurer_id=insurer.insurer_id),
+                clinic_id=clinics[0].clinic_id, insurer_id=insurer.insurer_id)
+    get_or_create(database, Dependent, lambda: Dependent(guardian_patient_id=patients[0].patient_id,
+                                                         full_name="Youssef Hassan", relationship=Relationship.CHILD,
+                                                         is_active=True, created_at=utcnow()),
+                  guardian_patient_id=patients[0].patient_id, full_name="Youssef Hassan")
+    log(f"users: 1 clinic admin, 1 receptionist, {len(doctors)} doctors, {len(patients)} patients; "
+        f"{len(INSURERS)} insurers")
     return clinics, doctors, patients, admin_user
 
 
@@ -215,7 +238,7 @@ def _book(appointments, slot, patient):
 def seed_knowledge(database, config, clinic, admin_user):
     admin = Actor.of(admin_user.user_id, Role.CLINIC_ADMIN, clinic.clinic_id)
     governance = KnowledgeGovernanceService(database, config)
-    existing = {document.title for document in governance.list_documents(admin)}
+    existing = {document["title"] for document in governance.list_documents(admin)}
     documents = BaseDAO(database, KnowledgeDocument)
     for title, target, content in DOCUMENTS:
         if title in existing:
@@ -255,7 +278,7 @@ def main(argv=None):
         database.dispose()
     log("done")
     log(f"demo password for every account: {password}")
-    for email in [ADMIN[0]] + [item[0] for item in DOCTORS] + [item[0] for item in PATIENTS]:
+    for email in [ADMIN[0], RECEPTION[0]] + [item[0] for item in DOCTORS] + [item[0] for item in PATIENTS]:
         log(f"  {email}")
     return 0
 

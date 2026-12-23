@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Integer, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, enum_column_type, utcnow
@@ -53,6 +53,8 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     citations: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
+    # assistant replies: answer | abstained | refusal | tool | notice (None for older rows and other senders)
+    kind: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
 
     def citation_ids(self):
         if not self.citations:

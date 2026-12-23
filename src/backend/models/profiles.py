@@ -1,10 +1,11 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy import Boolean, Date, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
+from .base import Base, enum_column_type, utcnow
+from .enums import Relationship
 from .exceptions import ValidationException
 
 
@@ -56,3 +57,26 @@ class ClinicAdmin(Base):
 
     def can_manage(self, clinic_id):
         return clinic_id is not None and self.clinic_id == clinic_id
+
+
+class SupportStaff(Base):
+    """A receptionist / support agent of one clinic (role SUPPORT)."""
+    __tablename__ = "support_staff"
+
+    staff_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False, unique=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.clinic_id"), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class Dependent(Base):
+    """A family member (child, parent...) a patient books for. Has no account: the guardian manages the bookings."""
+    __tablename__ = "dependents"
+
+    dependent_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    guardian_patient_id: Mapped[int] = mapped_column(ForeignKey("patients.patient_id"), nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    relationship: Mapped[Relationship] = mapped_column(enum_column_type(Relationship), nullable=False)
+    date_of_birth: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)

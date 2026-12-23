@@ -3,7 +3,7 @@
   --surface: #ffffff;
   --border: #e5e7eb;
   --text: #111827;
-  --muted: #6b7280;
+  --muted: #4b5563;  /* 6.9:1 on --bg, 7.6:1 on white (WCAG AA) */
   --primary: #2563eb;
   --primary-dark: #1d4ed8;
   --success: #15803d;
@@ -322,3 +322,54 @@ a.slot:hover { background: var(--primary); color: #ffffff; }
 .tool-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tool-actions .inline-form { margin: 0; }
 .ticket-banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+
+/* ---------- Phase 2: reception, family, waitlist, insurance, confirmations (logical properties, mobile first) ---------- */
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip: rect(0 0 0 0);
+  clip-path: inset(50%); white-space: nowrap; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.day-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.form-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.form-grid .field label, .form-grid legend { display: block; font-size: 13px; font-weight: 600; margin-block-end: 4px; }
+.form-grid fieldset { border: 0; padding: 0; margin: 0; }
+.field-end { align-self: end; }
+.inline-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inline-fields input, .inline-fields select { flex: 1 1 12rem; min-inline-size: 0; }
+.inline-choice { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 14px; padding-block: 6px; }
+
+.list-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.row-highlight { background: var(--success-bg); padding-inline: 8px; border-radius: 6px; }
+.table tr.row-urgent td { background: var(--danger-bg); }
+
+.badge-success { background: var(--success-bg); color: var(--success); border-color: #86efac; }
+.badge-warning { background: var(--warning-bg); color: var(--warning); border-color: #fcd34d; }
+.badge-danger { background: var(--danger-bg); color: var(--danger); border-color: #fca5a5; }
+.status-no-show { background: var(--warning-bg); color: var(--warning); border-color: #fcd34d; }
+
+/* no-JS confirmation: <details> opens a small panel with the real submit button */
+.confirm-inline { display: inline-block; position: relative; }
+.confirm-inline > summary { list-style: none; cursor: pointer; }
+.confirm-inline > summary::-webkit-details-marker { display: none; }
+.confirm-inline-panel { margin-block-start: 6px; padding: 8px 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; max-inline-size: 22rem; }
+.confirm-inline-panel p { margin-block: 0 6px; }
+
+.verify-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.doctor-insurers fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-block: 0 10px; }
+.doctor-insurers legend { padding-inline: 4px; }
+
+/* visible keyboard focus everywhere (WCAG 2.4.7) */
+a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* touch targets of at least 44px on small screens */
+@media (max-width: 640px) {
+  .btn, .btn-small, .inline-choice, .slot { min-block-size: 44px; }
+  .topbar { padding-inline: 12px; flex-wrap: wrap; }
+  .page { padding-inline: 12px; }
+  .table td, .table th { padding-inline: 6px; }
+}
+@media (min-width: 720px) {
+  .form-grid { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); align-items: end; }
+}

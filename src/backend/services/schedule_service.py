@@ -210,14 +210,24 @@ class ScheduleService:
             "previous_date": (day - timedelta(days=1)).isoformat(),
             "next_date": (day + timedelta(days=1)).isoformat(),
             "timezone": zone,
-            "appointments": [self.appointment_view(row, zone, now) for row in rows],
+            "appointments": self._with_risk([self.appointment_view(row, zone, now) for row in rows], rows, now),
         }
+
+    def _with_risk(self, views, rows, now):
+        from .no_show import risk_for
+
+        risks = risk_for(self._database, [row.patient_id for row in rows], now)
+        for view, row in zip(views, rows):
+            view["risk"] = risks.get(row.patient_id, {})
+        return views
 
     @staticmethod
     def appointment_view(appointment, zone, now):
         return {
             "appointment_id": appointment.appointment_id,
-            "patient_name": appointment.patient.full_name if appointment.patient else None,
+            "patient_name": appointment.visitor_name or None,
+            "guardian": appointment.patient.full_name if appointment.dependent_id and appointment.patient else None,
+            "checked_in": appointment.checked_in_at is not None,
             "start": to_local(appointment.slot.starts_at, zone).strftime("%H:%M"),
             "end": to_local(appointment.slot.ends_at, zone).strftime("%H:%M"),
             "status": appointment.status.value,

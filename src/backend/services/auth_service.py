@@ -8,11 +8,12 @@ import re
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from ..daos.base_dao import BaseDAO
 from ..daos.clinic_admin_dao import ClinicAdminDAO
 from ..daos.doctor_dao import DoctorDAO
 from ..daos.patient_dao import PatientDAO
 from ..daos.user_dao import UserDAO
-from ..models import AccountStatus, Patient, Role, User, utcnow
+from ..models import AccountStatus, Patient, Role, SupportStaff, User, utcnow
 from ..models.exceptions import (AccountLockedException, ConflictException, ForbiddenException,
                                  UnauthenticatedException, ValidationException)
 from .audit_service import AuditService
@@ -45,6 +46,7 @@ class AuthService:
         self._patients = PatientDAO(database)
         self._doctors = DoctorDAO(database)
         self._admins = ClinicAdminDAO(database)
+        self._support_staff = BaseDAO(database, SupportStaff)
         self._audit = AuditService(database)
 
     # ---------- UC-01 register ----------
@@ -130,5 +132,9 @@ class AuthService:
             admin = self._admins.find_by_user_id(user.user_id)
             if admin:
                 clinic_id = admin.clinic_id
+        elif user.role == Role.SUPPORT:
+            staff = self._support_staff.find_one_by(user_id=user.user_id)
+            if staff:
+                clinic_id, display_name = staff.clinic_id, staff.full_name
         return {"user_id": user.user_id, "role": user.role.value, "clinic_id": clinic_id,
                 "display_name": display_name, "email": user.email}

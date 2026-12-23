@@ -1,4 +1,4 @@
-"""Background worker: notification delivery, appointment reminders, data-retention purge.
+"""Background worker: notification delivery, appointment reminders, waitlist offers, data-retention purge.
 
     python -m backend.worker            loop forever (every WORKER_INTERVAL_SECONDS, default 30)
     python -m backend.worker --once     one pass, then exit (cron / tests)
@@ -14,6 +14,7 @@ import time
 
 from .adapters.notify import senders_for
 from .services.notification_service import NotificationService
+from .services.waitlist_service import WaitlistService
 
 logger = logging.getLogger("backend.worker")
 PURGE_EVERY_SECONDS = 3600
@@ -21,8 +22,12 @@ PURGE_EVERY_SECONDS = 3600
 
 def run_once(app, purge=True):
     with app.app_context():
-        service = NotificationService(app.extensions["database"], app.config, senders_for(app))
-        summary = {"reminders": service.schedule_reminders()}
+        database, senders = app.extensions["database"], senders_for(app)
+        service = NotificationService(database, app.config, senders)
+        waitlist = WaitlistService(database, app.config, senders)
+        summary = {"reminders": service.schedule_reminders(),
+                   "offers_expired": waitlist.expire_offers()}
+        summary["offers"] = waitlist.dispatch_offers()
         summary.update(service.dispatch_due())
         if purge:
             summary["purged"] = service.purge_expired()

@@ -16,7 +16,7 @@ from ..daos.patient_dao import PatientDAO
 from ..daos.slot_dao import SlotDAO
 from ..daos.specialty_dao import SpecialtyDAO
 from ..daos.user_dao import UserDAO
-from ..models import Appointment, AppointmentStatus, NotificationType, Role, utcnow
+from ..models import Appointment, AppointmentStatus, BookingChannel, Dependent, NotificationType, Role, utcnow
 from ..models.base import to_local
 from ..models.exceptions import (ConflictException, ForbiddenException, NotFoundException,
                                  PolicyViolationException, SlotUnavailableException, ValidationException)
@@ -50,6 +50,9 @@ class BookingService:
         from .schedule_conflict_service import ScheduleConflictService
 
         self._conflicts = ScheduleConflictService(database, self._config)
+        from .waitlist_service import WaitlistService
+
+        self._waitlist = WaitlistService(database, self._config)
 
     # ---------- helpers ----------
     def patient_for(self, actor):
@@ -111,6 +114,10 @@ class BookingService:
             "can_reschedule": inside_window and (clinic_changed or policy.can_reschedule(appointment.reschedule_count)),
             "action_needed": clinic_changed,
             "cancel_window_hours": policy.cancel_window_hours,
+            "for": appointment.dependent.full_name if appointment.dependent else None,
+            "visitor": appointment.visitor_name,
+            "booking_channel": appointment.booking_channel.value if appointment.booking_channel else "ONLINE",
+            "checked_in": appointment.checked_in_at is not None,
         }
         view.update({key: value for key, value in self.slot_view(slot, zone).items() if key != "slot_id"})
         return view
@@ -120,11 +127,16 @@ class BookingService:
         return {"clinics": [c for c in self._clinics.find_all() if c.is_active],
                 "specialties": self._specialties.find_all()}
 
-    def search_doctors(self, clinic_id=None, specialty_id=None, name=None, now=None):
+    def search_doctors(self, clinic_id=None, specialty_id=None, name=None, now=None, insurer_id=None):
+        from .insurance_service import InsuranceService
+
         now = now or utcnow()
         name = (name or "").strip()[:80] or None
+        insurance = InsuranceService(self._database)
         results = []
         for doctor in self._doctors.search_discoverable(clinic_id or None, specialty_id or None, name):
+            if insurer_id and not insurance.accepts(doctor, insurer_id):
+                continue
             view = self.doctor_view(doctor)
             next_slot = self._slots.find_open_by_doctor(doctor.doctor_id, now, limit=1)
             view["next_slot"] = self.slot_view(next_slot[0], view["timezone"]) if next_slot else None
@@ -132,15 +144,17 @@ class BookingService:
         return results
 
     # ---------- UC-09 free slots ----------
-    def available_slots(self, doctor_id, now=None, exclude_slot_id=None):
+    def available_slots(self, doctor_id, now=None, exclude_slot_id=None, held_for=None):
+        """held_for: slot ids offered to this patient from the waitlist (shown although held)."""
         now = now or utcnow()
         doctor = self._discoverable_doctor(doctor_id)
         horizon = self._policies.get_or_default(doctor.clinic_id).booking_horizon_days
         slots = self._slots.find_open_by_doctor(doctor.doctor_id, now, limit=MAX_SLOTS_SHOWN,
                                                 to_utc=now + timedelta(days=horizon))
+        held = self._waitlist.held_slot_ids([slot.slot_id for slot in slots], now) - set(held_for or ())
         days = {}
         for slot in slots:
-            if slot.slot_id == exclude_slot_id:
+            if slot.slot_id == exclude_slot_id or slot.slot_id in held:
                 continue
             view = self.slot_view(slot, doctor.clinic.timezone)
             day = days.setdefault(view["date"], {"date": view["date"], "label": view["label"].rsplit(",", 1)[0],
@@ -148,41 +162,72 @@ class BookingService:
             day["slots"].append(view)
         return {"doctor": self.doctor_view(doctor), "horizon_days": horizon, "days": list(days.values())}
 
-    def slot_details(self, slot_id, now=None):
+    def slot_details(self, slot_id, now=None, patient_id=None):
         now = now or utcnow()
         slot = self._slots.find_by_id(slot_id)
         if slot is None or not slot.is_open() or slot.starts_at <= now or not slot.doctor.is_discoverable():
             raise SlotUnavailableException()
+        self._waitlist.check_slot_free_for(slot.slot_id, patient_id, now)
         return {"doctor": self.doctor_view(slot.doctor), "slot": self.slot_view(slot, slot.doctor.clinic.timezone)}
 
     # ---------- UC-10 book ----------
-    def book(self, actor, slot_id, now=None):
+    def dependent_of(self, patient, dependent_id):
+        """The patient's family member the visit is for, or None for the patient themself."""
+        if dependent_id in (None, "", 0, "0"):
+            return None
+        try:
+            dependent = self._database.session.get(Dependent, int(dependent_id))
+        except (TypeError, ValueError):
+            dependent = None
+        if dependent is None or not dependent.is_active or dependent.guardian_patient_id != patient.patient_id:
+            raise NotFoundException("Family member not found.")
+        return dependent
+
+    def book(self, actor, slot_id, now=None, dependent_id=None):
         patient = self.patient_for(actor)
+        return self.book_as(patient, actor.user_id, slot_id, now=now, dependent_id=dependent_id)
+
+    def book_as(self, patient, booker_user_id, slot_id, now=None, dependent_id=None, channel=BookingChannel.ONLINE,
+                staff=False):
+        """Books slot_id for the patient (or their family member). staff=True: a receptionist books by phone or for
+        a walk-in, so the patient's e-mail does not need to be verified first."""
         now = now or utcnow()
         with self._database.transaction():
-            user = self._users.find_by_id(actor.user_id)
-            if user is None or (self._require_verified_email and user.email_verified_at is None):
-                raise ForbiddenException("Confirm your e-mail before booking: open the link we sent you, or use "
-                                         "'Send the link again'.")
+            if not staff:
+                user = self._users.find_by_id(booker_user_id)
+                if user is None or (self._require_verified_email and user.email_verified_at is None):
+                    raise ForbiddenException("Confirm your e-mail before booking: open the link we sent you, or use "
+                                             "'Send the link again'.")
             # one booking at a time per patient, otherwise parallel requests all pass the limit below
             self._patients.find_by_id_for_update(patient.patient_id)
+            dependent = self.dependent_of(patient, dependent_id)
+            person = dependent.dependent_id if dependent else None
             slot = self._lock_bookable_slot(slot_id, now)
+            self._waitlist.check_slot_free_for(slot.slot_id, patient.patient_id, now)
             policy = self._policies.get_or_default(slot.doctor.clinic_id)
             active = self._appointments.find_all_by(patient_id=patient.patient_id, status=AppointmentStatus.BOOKED)
-            upcoming = [item for item in active if item.slot.starts_at > now]
+            # limits and overlaps count per person: a parent may hold their own and their child's appointments
+            upcoming = [item for item in active if item.slot.starts_at > now and item.dependent_id == person]
+            who = f"{dependent.full_name} already has" if dependent else "You already have"
             if len(upcoming) >= policy.max_active_per_patient:
                 raise PolicyViolationException(
-                    f"You already have {len(upcoming)} upcoming appointments; the clinic allows "
+                    f"{who} {len(upcoming)} upcoming appointments; the clinic allows "
                     f"{policy.max_active_per_patient}. Cancel one first.")
             if any(_overlaps(item.slot, slot) for item in upcoming):
-                raise ConflictException("You already have another appointment at this time.")
+                raise ConflictException(f"{who} another appointment at this time.")
             slot.reserve()
             appointment = self._appointments.save(Appointment(
                 patient_id=patient.patient_id, slot_id=slot.slot_id, status=AppointmentStatus.BOOKED,
-                reschedule_count=0, created_at=now))
-            self._notifications.queue(appointment.appointment_id, actor.user_id, NotificationType.BOOKED)
-            self._audit.record(actor.user_id, "APPOINTMENT_BOOKED", "appointment", appointment.appointment_id)
+                reschedule_count=0, created_at=now, dependent_id=person, booking_channel=channel,
+                booked_by_user_id=booker_user_id if staff else None))
+            self._waitlist.on_booked(patient.patient_id, person, slot, now, booker_user_id)
+            self._notifications.queue(appointment.appointment_id, patient.user_id, NotificationType.BOOKED)
+            self._audit.record(booker_user_id, "APPOINTMENT_BOOKED_BY_STAFF" if staff else "APPOINTMENT_BOOKED",
+                               "appointment", appointment.appointment_id)
         return self.appointment_view(appointment, now)
+
+    def _session_flush(self):
+        self._database.session.flush()
 
     def _lock_bookable_slot(self, slot_id, now):
         return self._check_bookable(self._slots.find_by_id_for_update(slot_id), now)
@@ -221,6 +266,8 @@ class BookingService:
             appointment.slot.release()
             if self._conflicts.on_released(appointment, "PATIENT_CANCELLED", actor.user_id, now):
                 appointment.slot.block()  # the doctor is not available then: never reopen it for booking
+            else:
+                self._waitlist.offer_slot(appointment.slot, now, actor.user_id)
             self._notifications.queue(appointment.appointment_id, actor.user_id, NotificationType.CANCELLED)
             self._audit.record(actor.user_id, "APPOINTMENT_CANCELLED", "appointment", appointment.appointment_id)
         return self.appointment_view(appointment, now)
@@ -261,19 +308,26 @@ class BookingService:
             if new_slot.doctor_id != old.slot.doctor_id:
                 raise ValidationException("A reschedule must keep the same doctor. Book a new appointment instead.")
             others = self._appointments.find_all_by(patient_id=patient.patient_id, status=AppointmentStatus.BOOKED)
-            if any(item is not old and item.slot.starts_at > now and _overlaps(item.slot, new_slot) for item in others):
+            if any(item is not old and item.dependent_id == old.dependent_id and item.slot.starts_at > now
+                   and _overlaps(item.slot, new_slot) for item in others):
                 raise ConflictException("You already have another appointment at this time.")
             # one transaction: the old time is freed and the new one taken together, or nothing changes
             old.cancel("PATIENT", "RESCHEDULED", now)
             old.slot.release()
             if self._conflicts.on_released(old, "PATIENT_RESCHEDULED", actor.user_id, now):
                 old.slot.block()
+            self._waitlist.check_slot_free_for(new_slot.slot_id, patient.patient_id, now)
             new_slot.reserve()
             new = self._appointments.save(Appointment(
                 patient_id=patient.patient_id, slot_id=new_slot.slot_id, status=AppointmentStatus.BOOKED,
-                rescheduled_from_id=old.appointment_id,
+                rescheduled_from_id=old.appointment_id, dependent_id=old.dependent_id,
+                booking_channel=old.booking_channel,
                 # a move forced by the clinic does not use up one of the patient's reschedules
                 reschedule_count=old.reschedule_count + (0 if clinic_changed else 1), created_at=now))
+            self._waitlist.on_booked(patient.patient_id, old.dependent_id, new_slot, now, actor.user_id)
+            if old.slot.status.value == "OPEN":
+                self._session_flush()
+                self._waitlist.offer_slot(old.slot, now, actor.user_id)
             self._notifications.queue(new.appointment_id, actor.user_id, NotificationType.RESCHEDULED)
             self._audit.record(actor.user_id, "APPOINTMENT_RESCHEDULED", "appointment", new.appointment_id)
         return self.appointment_view(new, now)

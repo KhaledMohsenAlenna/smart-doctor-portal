@@ -34,9 +34,12 @@ def configured_channels(config):
     return [Channel(name) for name in names if name in Channel.__members__] or [Channel.EMAIL]
 
 
+NO_EMAIL_SUFFIX = "@patients.invalid"  # patients registered by reception without an e-mail
+
+
 def address_for(channel, user, patient):
     if channel == Channel.EMAIL:
-        return user.email if user else None
+        return user.email if user and not user.email.endswith(NO_EMAIL_SUFFIX) else None
     return (patient.phone or "").replace(" ", "") or None if patient else None
 
 

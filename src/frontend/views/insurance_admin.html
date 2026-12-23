@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Insurance') }}{% endblock %}
+{% block content %}
+<h1 class="page-title">{{ t('Insurance') }}</h1>
+
+<section class="card" aria-labelledby="contracts-title">
+  <h2 class="card-title" id="contracts-title">{{ t('Insurers and your clinic\'s contracts') }}</h2>
+  {% if data.insurers %}
+  <div class="table-wrap">
+  <table class="table">
+    <caption class="visually-hidden">{{ t('Insurers') }}</caption>
+    <thead><tr><th scope="col">{{ t('Insurer') }}</th><th scope="col">{{ t('Arabic name') }}</th><th scope="col">{{ t('Contract') }}</th></tr></thead>
+    <tbody>
+    {% for i in data.insurers %}
+      <tr>
+        <td>{{ i.name }}</td>
+        <td lang="ar" dir="rtl">{{ i.name_ar or '' }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('insurance.set_contract', insurer_id=i.insurer_id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="contracted" value="{{ 'false' if i.contracted else 'true' }}">
+            {% if i.contracted %}<span class="badge badge-success">{{ t('Contracted') }}</span>{% endif %}
+            <button class="btn btn-small {{ 'btn-danger' if i.contracted else '' }}" type="submit">{{ t('End contract') if i.contracted else t('Add contract') }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">{{ t('The catalog is empty.') }}</p>
+  {% endif %}
+
+  <form method="POST" action="{{ url_for('insurance.add_insurer') }}" class="form-grid spaced">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field"><label for="name">{{ t('Insurer name') }}</label><input id="name" name="name" required maxlength="120"></div>
+    <div class="field"><label for="name_ar">{{ t('Arabic name (optional)') }}</label><input id="name_ar" name="name_ar" maxlength="120" lang="ar" dir="rtl"></div>
+    <div class="field field-end"><button class="btn btn-primary" type="submit">{{ t('Add to catalog') }}</button></div>
+  </form>
+</section>
+
+<section class="card spaced" aria-labelledby="doctors-title">
+  <h2 class="card-title" id="doctors-title">{{ t('Insurers per doctor') }}</h2>
+  <p class="muted small">{{ t('A doctor with nothing ticked accepts every insurer your clinic has a contract with.') }}</p>
+  {% for d in data.doctors %}
+  <form method="POST" action="{{ url_for('insurance.set_doctor', doctor_id=d.doctor_id) }}" id="doctor-{{ d.doctor_id }}" class="doctor-insurers">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <fieldset>
+      <legend><strong>{{ d.full_name }}</strong> <span class="muted small">{{ t('accepts') }}: {{ d.accepted|join(', ') if d.accepted else t('none') }}</span></legend>
+      {% for i in data.contracted %}
+      <label class="inline-choice"><input type="checkbox" name="insurer_id" value="{{ i.insurer_id }}" {% if i.insurer_id in d.own %}checked{% endif %}> {{ i.label(ui_lang) }}</label>
+      {% else %}
+      <span class="muted small">{{ t('Add a contract first.') }}</span>
+      {% endfor %}
+      {% if data.contracted %}<button class="btn btn-small" type="submit">{{ t('Save') }}</button>{% endif %}
+    </fieldset>
+  </form>
+  {% else %}
+  <p class="empty">{{ t('No doctors yet.') }}</p>
+  {% endfor %}
+</section>
+{% endblock %}

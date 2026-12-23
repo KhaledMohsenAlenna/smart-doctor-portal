@@ -10,6 +10,7 @@ from .enums import (
     DOMAIN_ENUMS,
     AccountStatus,
     AppointmentStatus,
+    BookingChannel,
     Channel,
     ChatStatus,
     ConflictCause,
@@ -19,15 +20,19 @@ from .enums import (
     NotificationType,
     PublicationStatus,
     RecordAccessPolicy,
+    Relationship,
     Role,
     Sender,
     SlotStatus,
     TokenType,
+    WaitlistStatus,
 )
 from .knowledge import EMBEDDING_DIMENSIONS, KnowledgeChunk, KnowledgeDocument
-from .profiles import ClinicAdmin, Doctor, Patient
+from .insurance import ClinicInsurer, DoctorInsurer, Insurer
+from .profiles import ClinicAdmin, Dependent, Doctor, Patient, SupportStaff
 from .record_reference import RecordReference
 from .schedule import AvailabilitySlot, TimeOff, WorkingHours
+from .waitlist import WaitlistEntry
 
 ENTITY_CLASSES = (
     User,
@@ -53,6 +58,12 @@ ENTITY_CLASSES = (
     AuditEvent,
     ConfirmationNonce,
     ScheduleConflict,
+    SupportStaff,
+    Dependent,
+    Insurer,
+    ClinicInsurer,
+    DoctorInsurer,
+    WaitlistEntry,
 )
 
 __all__ = [
@@ -85,6 +96,15 @@ __all__ = [
     "AuditEvent",
     "ConfirmationNonce",
     "ScheduleConflict",
+    "SupportStaff",
+    "Dependent",
+    "Insurer",
+    "ClinicInsurer",
+    "DoctorInsurer",
+    "WaitlistEntry",
+    "BookingChannel",
+    "Relationship",
+    "WaitlistStatus",
     "ConflictCause",
     "ConflictStatus",
     "Role",

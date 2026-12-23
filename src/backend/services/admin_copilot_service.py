@@ -80,7 +80,8 @@ class AdminCopilotService:
             # the chat goes on after the escalation, so the request is the question asked just before the newest
             # "Staff ticket #N is open" notice (or the last question when there is no notice)
             notices = [index for index, message in enumerate(messages)
-                       if message.sender == Sender.ASSISTANT and is_ticket_notice(message.content)]
+                       if message.sender == Sender.ASSISTANT
+                       and (message.kind == "notice" or is_ticket_notice(message.content))]
             before = messages[:notices[-1]] if notices else messages
             questions = [message for message in before if message.sender == Sender.PATIENT]
             return (questions[-1].content if questions else ""), "assistant_chat", role

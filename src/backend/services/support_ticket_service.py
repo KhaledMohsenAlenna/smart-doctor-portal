@@ -20,7 +20,8 @@ CATEGORIES = {
     "assistant": "Assistant answer",
     "other": "Other",
 }
-SENDER_BY_ROLE = {Role.PATIENT: Sender.PATIENT, Role.DOCTOR: Sender.DOCTOR, Role.CLINIC_ADMIN: Sender.STAFF}
+SENDER_BY_ROLE = {Role.PATIENT: Sender.PATIENT, Role.DOCTOR: Sender.DOCTOR, Role.CLINIC_ADMIN: Sender.STAFF,
+                  Role.SUPPORT: Sender.STAFF}
 MAX_SUBJECT_CHARS = 120
 MAX_MESSAGE_CHARS = 2000
 MAX_OPEN_TICKETS = 5

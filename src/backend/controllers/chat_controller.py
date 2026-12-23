@@ -81,7 +81,8 @@ def ask():
         "message_id", "confidence", "mode_label", "interpreted_as", "ambiguous", "suggested_action", "intent",
         "kind", "tool", "write")}
     # proposal buttons of a database answer (at most 6, small: the session lives in a signed cookie)
-    session[SESSION_LAST_ANSWER]["actions"] = [{key: action.get(key) for key in ("label", "url", "fields", "danger")}
+    session[SESSION_LAST_ANSWER]["actions"] = [{key: action.get(key) for key in ("label", "url", "fields", "danger",
+                                                                           "method")}
                                                for action in result.get("actions", [])[:6]]
     return redirect(url_for("chat.dashboard", _anchor="assistant"))
 

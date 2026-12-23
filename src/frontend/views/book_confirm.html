@@ -11,6 +11,17 @@
   </dl>
   <form method="POST" action="{{ url_for('booking.book', slot_id=data.slot.slot_id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if dependents %}
+    <div class="field">
+      <label for="dependent_id">{{ t('Who is the appointment for?') }}</label>
+      <select id="dependent_id" name="dependent_id">
+        <option value="">{{ t('Me') }}</option>
+        {% for d in dependents %}<option value="{{ d.dependent_id }}">{{ d.full_name }} ({{ t(d.relationship_label) }})</option>{% endfor %}
+      </select>
+    </div>
+    {% elif has_endpoint('family.page') %}
+    <p class="muted small">{{ t('Booking for a child or parent?') }} <a href="{{ url_for('family.page') }}">{{ t('Add them to your family first') }}</a>.</p>
+    {% endif %}
     <div class="button-row">
       <a class="btn" href="{{ url_for('booking.doctor_slots', doctor_id=data.doctor.doctor_id) }}">Choose another time</a>
       <button class="btn btn-primary" type="submit">Confirm appointment</button>

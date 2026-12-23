@@ -29,6 +29,17 @@
     <label class="label" for="q">Doctor name</label>
     <input id="q" name="q" value="{{ query }}" placeholder="e.g. Ahmed" maxlength="80">
   </div>
+  {% if insurers %}
+  <div>
+    <label class="label" for="insurer_id">{{ t('Insurance') }}</label>
+    <select id="insurer_id" name="insurer_id">
+      <option value="">{{ t('Any (or paying myself)') }}</option>
+      {% for insurer in insurers %}
+      <option value="{{ insurer.insurer_id }}" {% if insurer.insurer_id == insurer_id %}selected{% endif %}>{{ insurer.label(ui_lang) }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
   <button class="btn btn-primary" type="submit">Search</button>
 </form>
 

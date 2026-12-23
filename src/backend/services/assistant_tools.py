@@ -14,7 +14,8 @@ an existing Phase 5 page). That endpoint re-checks the role (403 otherwise) and 
 summary (doctor, date, time, patient), and writes and audits only after the user confirms (ConfirmationGate).
 A write asked for by the wrong role gets a refusal naming the role that can do it.
 
-Result: {"tool", "intent", "text", "rows", "actions": [{"label", "url", "fields", "danger"}], "write"}.
+Result: {"tool", "intent", "text", "rows", "actions": [{"label", "url", "fields", "danger", "method"}], "write"}.
+An action with "method": "get" is a plain link to a page; every other action is a POST to the confirmation gate.
 Paths are plain strings so the router also works outside a request (tests, services).
 """
 import difflib
@@ -86,6 +87,9 @@ _BOOK = re.compile(r"\b(book|booking|reserve|make an appointment|schedule an app
                    r"appointment with)\b|احجز|حجز|(عايز|عاوز|محتاج) (ميعاد|معاد|موعد|كشف)")
 _FIND = re.compile(r"\b(doctors?|dr|drs|physicians?|specialists?|free times?|free slots?|slots?|openings)\b|"
                    r"دكتور|دكتوره|دكاتره|طبيب|اطباء|مواعيد فاضيه|اخصائي")
+_INSURANCE = re.compile(r"\b(insurance|insurer|insured|insurances|coverage|covered)\b|تامين|تأمين|التامين|التأمين")
+# "Dr Ahmd" / "دكتور احمد": a name is being asked for, so a near miss deserves "did you mean"
+_NAME_CUE = re.compile(r"\b(dr|doctor)\.?\s+[a-z]{3,}|دكتور[ه]?\s+\S{3,}")
 # narrow "write" phrases used to refuse the wrong role (so "show bookings" is still a read)
 _BOOK_ACTION = re.compile(r"\bbook (an |a |the |me )?(appointment|slot|visit)\b|\bbook (for|with)\b|احجز")
 _CANCEL_ACTION = re.compile(r"\bcancel (an |the |this |my |a |his |her )?(appointment|booking|visit)\b|"
@@ -210,6 +214,71 @@ class AssistantTools:
         return [part for part in normalize(re.sub(r"^\s*dr\.?\s+", "", doctor.full_name, flags=re.I)).split()
                 if len(part) >= 4 and part not in _GENERIC_NAME_PARTS]
 
+    def _close_doctor(self, text, doctors, cutoff=0.7):
+        """The doctor whose name is closest to a word of the text when no exact or 0.85 match exists, or None."""
+        words = [word for word in text.split() if len(word) >= 4]
+        words += [latin for word in text.split() if not word.isascii() for latin in ar.latin_spellings(word)
+                  if len(latin) >= 4]
+        best, best_score = None, cutoff
+        for doctor in doctors:
+            for part in self._name_parts(doctor):
+                for word in words:
+                    score = difflib.SequenceMatcher(None, part, word).ratio()
+                    if score >= best_score and score < 1.0:
+                        best, best_score = doctor, score
+        return best
+
+    def _did_you_mean(self, arabic, doctor):
+        return self._result("did_you_mean", "clarify_doctor", _say(
+            arabic, f"I could not find that name. Did you mean {doctor.full_name} ({doctor.specialty.name})?",
+            f"مش لاقي الاسم ده. قصدك {ar.person(doctor.full_name)}؟"),
+            actions=[{"label": _say(arabic, f"Yes, show {doctor.full_name}", f"أيوه، افتح {ar.person(doctor.full_name)}"),
+                      "url": f"/doctors/{doctor.doctor_id}", "method": "get"}])
+
+    def _patient_insurance(self, raw, arabic, doctors, doctor):
+        from .insurance_service import InsuranceService
+
+        insurance = InsuranceService(self._database)
+        insurer = insurance.find_by_name(raw)
+        if insurer is not None and doctor is not None:
+            yes = insurance.accepts(doctor, insurer.insurer_id)
+            name = insurer.label("ar" if arabic else "en")
+            text = (_say(arabic, f"Yes: {doctor.full_name} accepts {name}.", f"أيوه، {ar.person(doctor.full_name)} بيقبل {name}.")
+                    if yes else
+                    _say(arabic, f"No: {doctor.full_name} does not accept {name}. Ask reception about paying "
+                                 "yourself or another doctor.",
+                         f"لأ، {ar.person(doctor.full_name)} مش بيقبل {name}. اسأل الاستقبال عن الدفع كاش أو دكتور تاني."))
+            return self._result("insurance", "insurance_check", text,
+                                actions=[{"label": _say(arabic, "Open the doctor's page", "افتح صفحة الدكتور"),
+                                          "url": f"/doctors/{doctor.doctor_id}", "method": "get"}])
+        if insurer is not None:
+            accepting = [item for item in doctors if insurance.accepts(item, insurer.insurer_id)]
+            name = insurer.label("ar" if arabic else "en")
+            if not accepting:
+                return self._result("insurance", "insurance_doctors", _say(
+                    arabic, f"No doctor here accepts {name} at the moment.", f"مفيش دكتور هنا بيقبل {name} دلوقتي."))
+            rows = [{"doctor": item.full_name, "specialty": item.specialty.name if item.specialty else ""}
+                    for item in accepting]
+            text = _say(arabic, f"Doctors who accept {name}: ", f"الدكاترة اللي بيقبلوا {name}: ") + ", ".join(
+                (ar.person(item.full_name) if arabic else item.full_name) for item in accepting[:MAX_ROWS])
+            return self._result("insurance", "insurance_doctors", text, rows=rows,
+                                actions=[{"label": _say(arabic, "Search with this insurance", "دوّر بالتأمين ده"),
+                                          "url": f"/doctors?insurer_id={insurer.insurer_id}", "method": "get"}])
+        if doctor is not None:
+            names = [item.label("ar" if arabic else "en") for item in insurance.accepted_by_doctor(doctor)]
+            text = (_say(arabic, f"{doctor.full_name} accepts: {', '.join(names)}.",
+                         f"{ar.person(doctor.full_name)} بيقبل: {'، '.join(names)}.") if names else
+                    _say(arabic, f"{doctor.full_name} does not list any insurer. Ask reception.",
+                         f"{ar.person(doctor.full_name)} مش مسجّل له أي تأمين. اسأل الاستقبال."))
+            return self._result("insurance", "insurance_doctor", text)
+        names = sorted({item.label("ar" if arabic else "en") for d in doctors for item in insurance.accepted_by_doctor(d)})
+        if not names:
+            return None  # nothing in the catalog: the approved documents may still answer
+        return self._result("insurance", "insurance_list", _say(
+            arabic, f"Insurers accepted here: {', '.join(names)}. Name one to see which doctors take it.",
+            f"شركات التأمين المقبولة: {'، '.join(names)}. قول اسم الشركة وأقولك مين الدكاترة اللي بيقبلوها."),
+            actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors", "method": "get"}])
+
     def _doctor_in(self, text, doctors):
         words = [word for word in text.split() if len(word) >= 4]
         words += [latin for word in text.split() if not word.isascii() for latin in ar.latin_spellings(word)
@@ -314,6 +383,14 @@ class AssistantTools:
         zone = doctors[0].clinic.timezone if doctors else "UTC"
         when_day, when_time = self._day(raw, self._local_today(zone, now)), self._time(raw)
         entity = bool(doctor or canonical or when_day or when_time)
+        if _INSURANCE.search(text) or _INSURANCE.search(raw):
+            answer = self._patient_insurance(raw, arabic, doctors, doctor)
+            if answer is not None:
+                return answer
+        if doctor is None and not canonical and (_NAME_CUE.search(text) or _NAME_CUE.search(raw)):
+            near = self._close_doctor(text, doctors)
+            if near is not None:
+                return self._did_you_mean(arabic, near)
 
         # "How can I cancel?" / "Can I reschedule?" are policy questions: answered from the documents with citations
         for pattern, handler in ((_CANCEL, lambda: self._patient_cancel(actor, arabic, now, when_day)),
@@ -347,7 +424,7 @@ class AssistantTools:
             return self._result("my_appointments", "my_appointments", _say(
                 arabic, "You have no upcoming appointments. Ask me for a doctor or a specialty to book one.",
                 "ماعندكش مواعيد جاية. قولي اسم دكتور أو تخصص وأنا أدورلك."),
-                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors"}])
+                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors", "method": "get"}])
         lines = [self._appointment_line(view, arabic) for view in upcoming[:MAX_ROWS]]
         head = _say(arabic, f"Your upcoming appointments ({len(upcoming)}):", f"مواعيدك الجاية ({len(upcoming)}):")
         return self._result("my_appointments", "my_appointments", "\n".join([head] + lines), rows=upcoming,
@@ -432,7 +509,7 @@ class AssistantTools:
             arabic, f"The clinic has no {canonical} doctor right now. Specialties available: {offered}.",
             f"مفيش دكتور {wanted} في العيادة حاليًا. التخصصات المتاحة: "
             f"{'، '.join(ar.specialty(name) for name in names) or '-'}."),
-            actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors"}])
+            actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors", "method": "get"}])
 
     def _patient_find(self, arabic, now, doctors, doctor, canonical, specialty, when_day):
         if canonical and not specialty and not doctor:
@@ -473,7 +550,7 @@ class AssistantTools:
             return self._result("book", "book", _say(
                 arabic, "Which doctor or specialty would you like? For example: book a cardiologist tomorrow at 10.",
                 "تحب تحجز عند أي دكتور أو تخصص؟ مثلًا: احجز دكتور قلب بكرة الساعة 10."),
-                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors"}])
+                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors", "method": "get"}])
         offers = []
         for item in candidates:
             for slot in self._free_slots(item.doctor_id, now, when_day, when_time)[:3]:
@@ -489,7 +566,7 @@ class AssistantTools:
                 arabic, "No free time matches that" + (f" on {when_day:%a %d %b}" if when_day else "")
                 + ". Try another day or doctor.", "مفيش ميعاد فاضي مناسب" + (f" يوم {ar.day(when_day)}" if when_day
                                                                              else "") + ". جرّب يوم أو دكتور تاني."),
-                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors"}])
+                actions=[{"label": _say(arabic, "Find a doctor", "دوّر على دكتور"), "url": "/doctors", "method": "get"}])
         exact = when_time and offers[0][1]["time"] == when_time.strftime("%H:%M")
         lines, actions = [], []
         for item, slot in offers[:MAX_ACTIONS]:
@@ -704,7 +781,7 @@ class AssistantTools:
                          f"Occupancy {row['occupancy']} ({row['booked_slots']} booked / {row['open_slots']} open slots)"]
             return self._result("kpis", "kpis", "\n".join(
                 [_say(arabic, "Clinic KPIs (live):", "مؤشرات العيادة (مباشر):")] + lines), rows=[row],
-                actions=[{"label": _say(arabic, "Open Operations", "افتح العمليات"), "url": "/admin/ops"}])
+                actions=[{"label": _say(arabic, "Open Operations", "افتح العمليات"), "url": "/admin/ops", "method": "get"}])
         if is_admin_request(raw, text) or _CHANGE_SPECIALTY.search(text):
             # a catalog change the tools could not pin down: say what is missing instead of a generic reply
             names = ", ".join(item.full_name for item in clinic_doctors) or "-"
@@ -716,7 +793,7 @@ class AssistantTools:
                 f"مالقيتش دكتور في عيادتك أو تخصص بالاسم ده. دكاترة العيادة: {names_ar}. جرّب: ضيف دكتور <الاسم>، "
                 "<التخصص>، <الإيميل> · ضيف تخصص <الاسم> · انقل دكتور <الاسم> لتخصص <التخصص> · وقف دكتور <الاسم>."),
                 actions=[{"label": _say(arabic, "Open Clinics & doctors", "افتح العيادات والدكاترة"), "url": "/admin/clinics"},
-                         {"label": _say(arabic, "Open Operations", "افتح العمليات"), "url": "/admin/ops"}])
+                         {"label": _say(arabic, "Open Operations", "افتح العمليات"), "url": "/admin/ops", "method": "get"}])
         return None
 
     def _admin_add_specialty(self, raw, text, arabic):

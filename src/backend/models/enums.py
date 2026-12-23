@@ -87,6 +87,27 @@ class ConflictStatus(str, Enum):
     RESOLVED = "RESOLVED"
 
 
+class BookingChannel(str, Enum):
+    ONLINE = "ONLINE"
+    PHONE = "PHONE"
+    WALK_IN = "WALK_IN"
+
+
+class Relationship(str, Enum):
+    CHILD = "CHILD"
+    PARENT = "PARENT"
+    SPOUSE = "SPOUSE"
+    OTHER = "OTHER"
+
+
+class WaitlistStatus(str, Enum):
+    WAITING = "WAITING"
+    OFFERED = "OFFERED"
+    BOOKED = "BOOKED"
+    EXPIRED = "EXPIRED"
+    CANCELLED = "CANCELLED"
+
+
 class RecordAccessPolicy(str, Enum):
     PATIENT_AND_TREATING_DOCTOR = "PATIENT_AND_TREATING_DOCTOR"
     PATIENT_ONLY = "PATIENT_ONLY"

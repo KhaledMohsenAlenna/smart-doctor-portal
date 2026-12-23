@@ -35,17 +35,21 @@ ROLE_HOME_ENDPOINTS = {
     Role.PATIENT: ("chat.dashboard", "booking.doctor_search"),
     Role.DOCTOR: ("doctor.workspace",),
     Role.CLINIC_ADMIN: ("knowledge_admin.admin_page", "clinic_admin.setup"),
+    Role.SUPPORT: ("reception.console",),
 }
 NAVIGATION = {
     Role.PATIENT: (("chat.dashboard", "My dashboard"), ("booking.doctor_search", "Find a doctor"),
-                   ("booking.my_appointments", "My appointments"), ("support.contact_page", "Contact admin")),
+                   ("booking.my_appointments", "My appointments"), ("family.page", "Family & waitlist"),
+                   ("support.contact_page", "Contact admin")),
     Role.DOCTOR: (("doctor.workspace", "My workspace"), ("doctor_copilot.page", "AI copilot"),
                   ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
                   ("support.contact_page", "Contact admin")),
     Role.CLINIC_ADMIN: (("knowledge_admin.admin_page", "Knowledge base"), ("clinic_admin.setup", "Clinics & doctors"),
                         ("admin_ops.ops_page", "Operations"), ("admin_ops.copilot_page", "AI copilot"),
                         ("ops.audit_log", "Audit log"), ("ops.notifications", "Notifications"),
-                        ("support.contact_page", "Contact admin")),
+                        ("insurance.admin_page", "Insurance"), ("support.contact_page", "Contact admin")),
+    Role.SUPPORT: (("reception.console", "Reception"), ("reception.new_booking", "Book for a patient"),
+                   ("support.contact_page", "Contact admin")),
 }
 ANONYMOUS_NAVIGATION = (("booking.doctor_search", "Find a doctor"),)
 
@@ -143,6 +147,7 @@ class Config:
             "WHATSAPP_CLOUD_TOKEN": _env("WHATSAPP_CLOUD_TOKEN"),
             "WHATSAPP_PHONE_NUMBER_ID": _env("WHATSAPP_PHONE_NUMBER_ID"),
             "NOTIFY_TIMEOUT_SECONDS": int(_env("NOTIFY_TIMEOUT_SECONDS", 10)),
+            "WAITLIST_OFFER_MINUTES": int(_env("WAITLIST_OFFER_MINUTES", 30)),
             "TTS_VOICE_EN": _env("TTS_VOICE_EN", "en-US-AriaNeural"),  # not read by any engine (legacy edge-tts names)
             "TTS_VOICE_AR": _env("TTS_VOICE_AR", "ar-EG-SalmaNeural"),
         }

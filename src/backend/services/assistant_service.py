@@ -49,6 +49,24 @@ TICKET_NOTICE_AR = (TICKET_NOTICE_PREFIX_AR + "{ticket_id} مفتوحة. حد م
                     "وتقدر تكمّل كلام مع المساعد عادي.")
 # an extractive answer quotes the approved documents as written; an Arabic question gets an Arabic lead-in
 QUOTE_LEAD_AR = "ده المكتوب في مستندات العيادة المعتمدة (بالإنجليزي):"
+# automatic staff handoff (UC-18): a crisis, an annoyed patient, or the assistant failing twice in a row
+FRUSTRATION = re.compile(
+    r"\b(useless|not helpful|unhelpful|waste of time|this is stupid|frustrat\w*|you (don'?t|do not|can'?t) understand|"
+    r"(talk|speak) to (a |an )?(human|person|agent|someone|staff|real person)|real person|human agent)\b|"
+    r"مش فاهم|مش بتفهم|مبتفهمش|(عايز|عاوز|محتاج) (اكلم|أكلم) (حد|موظف|بني ?[اآ]دم)|كلمني حد|زهقت|مفيش فايد[هة]|"
+    r"انت مش مفيد", re.IGNORECASE)
+NO_ANSWER_KINDS = {"abstained", "refusal"}  # out-of-scope chit-chat is not counted
+REPEATED_NO_ANSWERS = 2
+AUTO_HANDOFF_NOTICE = {
+    "safety": ("A staff member has been alerted and will contact you. If you are in danger, call 123 now.",
+               "تم تنبيه فريق العيادة وهيتواصلوا معاك. لو انت في خطر، كلّم 123 دلوقتي."),
+    "frustration": ("Sorry this is not working. I opened staff ticket #{ticket_id}: a person will reply here during "
+                    "opening hours.",
+                    "آسفين إن ده مش نافع. فتحت تذكرة دعم رقم #{ticket_id}: حد من الفريق هيرد عليك هنا في مواعيد العمل."),
+    "no_answer": ("I could not answer twice in a row, so I opened staff ticket #{ticket_id}. A person will reply here "
+                  "during opening hours.",
+                  "معرفتش أجاوب مرتين ورا بعض، ففتحت تذكرة دعم رقم #{ticket_id}. حد من الفريق هيرد عليك هنا في مواعيد العمل."),
+}
 # stored by older versions; still recognised when the support queue looks for the escalated question
 LEGACY_HANDOFF_REPLY = "Your request was sent to the clinic staff. Someone will contact you during opening hours."
 
@@ -119,7 +137,8 @@ class AssistantService:
         view = {"message_id": message.message_id, "sender": message.sender.value, "text": message.content,
                 "created_at": message.created_at.isoformat() + "Z", "sources": titles or []}
         if kind is None:
-            kind = "question" if message.sender == Sender.PATIENT else ("answer" if message.citations else "notice")
+            kind = ("question" if message.sender == Sender.PATIENT else
+                    message.kind or ("answer" if message.citations else "notice"))
         view["kind"] = kind
         return view
 
@@ -185,11 +204,15 @@ class AssistantService:
                 reply, meta = ("notice", CLOSED_REPLY_AR if is_arabic(question) else CLOSED_REPLY, []), {}
             kind, text, documents = reply
             message = ChatMessage(session_id=session.session_id, sender=Sender.ASSISTANT, content=text,
-                                  created_at=now + timedelta(microseconds=1))
+                                  created_at=now + timedelta(microseconds=1),
+                                  kind="out_of_scope" if meta.get("category") == OUT_OF_SCOPE else kind)
             message.set_citation_ids(document.document_id for document in documents)
             self._messages.save(message)
+            handoff = self._auto_handoff(actor, session, question, meta.get("category"), now)
         view = self._message_view(message, kind, [document.citation_label() for document in documents])
         result = {**view, **self._finish_meta(kind, meta)}
+        if handoff is not None:
+            result["handoff"] = handoff
         if kind == "tool":
             tool = meta["tool"]
             result.update(tool=tool["tool"], actions=tool.get("actions", []), write=tool.get("write", False),
@@ -283,7 +306,7 @@ class AssistantService:
         Returns (final reply or ("evidence", None, results), meta)."""
         category = classify(question)
         if category is not None and category != OUT_OF_SCOPE:  # crisis, emergency and medical are final
-            return ("refusal", refusal_reply(category, question), []), {}
+            return ("refusal", refusal_reply(category, question), []), {"category": category}
         reading = self._understand(clinic_id, question, now)
         meta = {"interpreted_as": reading.interpreted_as, "ambiguous": reading.ambiguous, "intent": reading.intent,
                 "doctor_name": reading.doctor_name, "low": bool(reading.ambiguous), "query": reading.query}
@@ -292,6 +315,7 @@ class AssistantService:
             # again for crisis / emergency / medical words so a correction cannot slip past the safety gate
             category = classify(reading.query)
         if category is not None and category != OUT_OF_SCOPE:
+            meta["category"] = category
             return ("refusal", refusal_reply(category, question), []), meta
         if is_admin_request(question, reading.query):
             # add / change / remove a doctor, specialty, clinic, schedule or document: the assistant never writes,
@@ -299,6 +323,7 @@ class AssistantService:
             meta["intent"] = "admin_action"
             return ("admin_action", admin_redirect_reply(question), []), meta
         if category is not None:
+            meta["category"] = category
             return ("refusal", refusal_reply(category, question), []), meta
         results = self._supported(clinic_id, reading.query, now)
         if not results:
@@ -333,6 +358,41 @@ class AssistantService:
         return "answer", text, list(documents.values())
 
     # ---------- UC-18 handoff ----------
+    def handoff_reason(self, session, question, category):
+        """safety | frustration | no_answer | None. Called after the newest reply is stored."""
+        if category in (CRISIS, EMERGENCY):
+            return "safety"
+        if FRUSTRATION.search(question or ""):
+            return "frustration"
+        replies = [message for message in self._messages.find_by_session(session.session_id)
+                   if message.sender == Sender.ASSISTANT and message.kind not in (None, "notice", "out_of_scope")]
+        recent = replies[-REPEATED_NO_ANSWERS:]
+        if len(recent) == REPEATED_NO_ANSWERS and all(message.kind in NO_ANSWER_KINDS for message in recent):
+            return "no_answer"
+        return None
+
+    def _auto_handoff(self, actor, session, question, category, now):
+        """Opens a staff ticket by itself when handoff_reason() says so and none is open. Inside the caller's
+        transaction. Returns {"ticket_id", "reason", "text"} or None."""
+        reason = self.handoff_reason(session, question, category)
+        if reason is None:
+            return None
+        ticket = self._handoffs.find_by_session(session.session_id)
+        if ticket is not None and ticket.is_open():
+            return None  # staff already have it
+        if ticket is None:
+            ticket = self._handoffs.save(HandoffRequest(session_id=session.session_id, status=HandoffStatus.OPEN))
+        else:
+            ticket.reopen()
+        english, arabic_text = AUTO_HANDOFF_NOTICE[reason]
+        text = (arabic_text if is_arabic(question) else english).format(ticket_id=ticket.handoff_id)
+        if reason == "safety":  # the queue sees the ticket number; the patient sees the safety line
+            text = f"{text} ({TICKET_NOTICE_PREFIX if not is_arabic(question) else TICKET_NOTICE_PREFIX_AR}{ticket.handoff_id})"
+        self._messages.save(ChatMessage(session_id=session.session_id, sender=Sender.ASSISTANT, content=text,
+                                        created_at=now + timedelta(microseconds=2), kind="notice"))
+        self._audit.record(actor.user_id, "CHAT_HANDOFF_AUTO", "handoff_request", ticket.handoff_id)
+        logger.info("assistant_auto_handoff ticket=%s reason=%s", ticket.handoff_id, reason)
+        return {"ticket_id": ticket.handoff_id, "reason": reason, "text": text}
     def request_handoff(self, actor, now=None):
         """Opens (or reopens) a staff ticket for this chat in the admin support queue. The chat stays ACTIVE."""
         self._check_patient(actor)
@@ -356,7 +416,7 @@ class AssistantService:
             reply = self._messages.save(ChatMessage(session_id=session.session_id, sender=Sender.ASSISTANT,
                                                     content=(TICKET_NOTICE_AR if arabic else TICKET_NOTICE)
                                                     .format(ticket_id=ticket.handoff_id),
-                                                    created_at=now))
+                                                    created_at=now, kind="notice"))
             self._audit.record(actor.user_id, "CHAT_HANDOFF_REQUESTED", "handoff_request", ticket.handoff_id)
         return {**self._message_view(reply, "notice"), "ticket_id": ticket.handoff_id}
 

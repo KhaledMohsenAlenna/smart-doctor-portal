@@ -143,6 +143,10 @@ class DoctorCopilotService:
                 slot.block()
             else:
                 slot.reopen()
+                from .waitlist_service import WaitlistService
+
+                self._database.session.flush()
+                WaitlistService(self._database, self._config).offer_slot(slot, now, actor.user_id)
             self._audit.record(actor.user_id, "SLOT_CLOSED" if action == "close" else "SLOT_REOPENED",
                                "availability_slot", slot.slot_id)
         return slot

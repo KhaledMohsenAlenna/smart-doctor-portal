@@ -7,6 +7,7 @@
   <div>
     <strong>{{ a.doctor }}</strong> <span class="badge status-{{ a.status|lower }}">{{ a.status.replace('_', '-').title() }}</span>
     <div class="muted small">{{ a.specialty }} · {{ a.clinic }} · {{ a.label }}</div>
+    {% if a.for %}<div class="small">{{ t('For') }}: <strong>{{ a.for }}</strong></div>{% endif %}
     {% if a.action_needed %}
     <p class="banner banner-warning small" role="status">{{ t('The doctor is no longer available at this time. Your appointment is not cancelled: please choose a new time or cancel (no penalty).') }}</p>
     {% endif %}

@@ -2,10 +2,12 @@
 
 Page: /admin/clinics (endpoint clinic_admin.setup). JSON API: /api/v1/admin/...
 """
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
+from ..adapters.notify import senders_for
 from ..middleware.auth import require_actor, role_required
 from ..models import Role
+from ..services.account_service import AccountService
 from ..services.doctor_directory_service import DoctorDirectoryService
 from .responses import database, json_body, json_ok
 
@@ -42,7 +44,7 @@ def setup():
     profile = service.admin_profile(actor)
     return render_template("clinic_setup.html", clinics=service.list_clinics(),
                            own_clinic_id=profile.clinic_id, specialties=service.list_specialties(),
-                           doctors=service.list_doctors(actor))
+                           doctors=service.list_doctors(actor), reception=service.list_reception(actor))
 
 
 @clinic_admin_bp.post("/clinics")
@@ -77,6 +79,15 @@ def create_doctor():
     doctor = _service().save_doctor(require_actor(), request.form.to_dict())
     flash(f"{doctor.full_name} added to your clinic.", "success")
     return redirect(url_for("clinic_admin.setup"))
+
+
+@clinic_admin_bp.post("/reception-staff")
+@role_required(Role.CLINIC_ADMIN)
+def create_reception():
+    email = _service().add_reception(require_actor(), request.form.to_dict())
+    AccountService(database(), current_app.config, senders_for(current_app)).request_password_reset(email)
+    flash("Reception account created. We e-mailed a link to set the password.", "success")
+    return redirect(url_for("clinic_admin.setup", _anchor="reception"))
 
 
 @clinic_admin_bp.post("/doctors/<int:doctor_id>/active")

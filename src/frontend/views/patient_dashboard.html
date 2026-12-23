@@ -55,7 +55,7 @@
       <li class="message message-user"><p dir="auto">{{ m.text }}</p></li>
       {% else %}
       {% set meta = last_answer if last_answer and last_answer.message_id == m.message_id else None %}
-      <li class="message message-assistant {% if m.kind == 'notice' %}kind-abstained{% endif %}">
+      <li class="message message-assistant {% if m.kind in ('notice', 'abstained', 'refusal', 'out_of_scope') %}kind-abstained{% endif %}">
         {% if meta and meta.intent == 'admin_action' %}
         <div class="badge-row"><span class="badge badge-confirm">{{ t('Admin-only task') }}</span></div>
         {% elif meta and meta.kind == 'tool' %}

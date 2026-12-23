@@ -352,7 +352,13 @@
       var csrf = document.querySelector('input[name="csrf_token"]');
       var box = el('div', 'tool-actions');
       data.actions.forEach(function (action) {
-        if (!action || typeof action.url !== 'string' || action.url.charAt(0) !== '/') { return; }  // same-site only
+        if (!action || typeof action.url !== 'string' || action.url.charAt(0) !== '/' || action.url.charAt(1) === '/') { return; }  // same-site only
+        if (action.method === 'get') {  // a plain link to a page
+          var link = el('a', 'btn btn-small', action.label);
+          link.href = action.url;
+          box.appendChild(link);
+          return;
+        }
         var form = el('form', 'inline-form');
         form.method = 'POST';
         form.action = action.url;
@@ -376,6 +382,12 @@
     }
     if (data.kind !== 'answer' && data.kind !== 'tool') { item.classList.add('kind-abstained'); }
     log.appendChild(item);
+    if (data.handoff && data.handoff.text) {  // the assistant opened a staff ticket by itself
+      var notice = el('li', 'message message-assistant kind-abstained');
+      notice.setAttribute('role', 'status');
+      notice.appendChild(el('p', 'pre-line', data.handoff.text));
+      log.appendChild(notice);
+    }
   }
 
   /* ---------- hands-free loop ---------- */

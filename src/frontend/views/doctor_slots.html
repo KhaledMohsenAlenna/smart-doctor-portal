@@ -7,6 +7,10 @@
   <h1 class="page-title">{{ doctor.full_name }}</h1>
   <p class="muted small">{{ doctor.specialty }} · {{ doctor.clinic }} · times in {{ doctor.timezone }}</p>
   {% if doctor.bio %}<p>{{ doctor.bio }}</p>{% endif %}
+  {% if insurers %}
+  <p class="small"><strong>{{ t('Insurance accepted') }}:</strong>
+    {% for insurer in insurers %}{{ insurer.label(ui_lang) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
 </section>
 
 <section class="card spaced" aria-labelledby="slots-title">
@@ -25,4 +29,23 @@
   <p class="empty">No free times in the next {{ data.horizon_days }} days.</p>
   {% endfor %}
 </section>
+
+{% if current_actor and current_actor.role.value == 'PATIENT' and has_endpoint('family.join_waitlist') %}
+<section class="card spaced" aria-labelledby="waitlist-title">
+  <h2 class="card-title" id="waitlist-title">{{ t('Want an earlier time?') }}</h2>
+  <p class="muted small">{{ t('Join the waitlist: when a time frees up we hold it for you for 30 minutes and send you a message.') }}</p>
+  <form method="POST" action="{{ url_for('family.join_waitlist') }}" class="inline-fields">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="doctor_id" value="{{ doctor.doctor_id }}">
+    {% if dependents %}
+    <label for="wl-dependent">{{ t('For') }}</label>
+    <select id="wl-dependent" name="dependent_id">
+      <option value="">{{ t('Me') }}</option>
+      {% for d in dependents %}<option value="{{ d.dependent_id }}">{{ d.full_name }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button type="submit" class="btn">{{ t('Join the waitlist') }}</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}
