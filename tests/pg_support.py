@@ -61,7 +61,8 @@ def truncate_all():
             connection.execute(text(f'DELETE FROM "{name}"'))
         connection.execute(text("SET session_replication_role = DEFAULT"))
         # ids restart at 1 like a fresh database (setval is cheap; ALTER SEQUENCE RESTART rewrites the relation)
+        # pg_sequences, not information_schema.sequences: the latter hides the sequences of identity columns
         for (sequence,) in connection.execute(text(
-                "SELECT quote_ident(sequence_schema) || '.' || quote_ident(sequence_name) "
-                "FROM information_schema.sequences WHERE sequence_schema = 'public'")):
+                "SELECT quote_ident(schemaname) || '.' || quote_ident(sequencename) "
+                "FROM pg_sequences WHERE schemaname = 'public'")):
             connection.execute(text("SELECT setval(:s, 1, false)"), {"s": sequence})

@@ -180,11 +180,12 @@ def test_doctor_copilot_shows_scope_audit_and_dictation(data, login):
     assert 'name="q"' in page and "data-dictate" in page
 
 
-def test_admin_pages_show_kpis_storage_and_governance(data, login):
+def test_admin_pages_show_kpis_storage_and_governance(database, data, login):
     admin = login(data["admin"])
     ops = admin.get("/admin/ops").get_data(as_text=True)
     assert "kpi-strip" in ops and "Occupancy (next 7 days)" in ops and "No-shows (30 days)" in ops
-    assert "SQLite Dev" in ops and "Hash-384" in ops and "AI: Extractive" in ops
+    storage = "SQLite Dev" if database.is_sqlite else "PostgreSQL pgvector"
+    assert storage in ops and "Hash-384" in ops and "AI: Extractive" in ops
     copilot = admin.get("/admin/copilot").get_data(as_text=True)
     assert "Open support requests" in copilot and "Document flags" in copilot and "RBAC Scoped" in copilot
 
