@@ -76,6 +76,10 @@ class Appointment(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
+    __table_args__ = (
+        Index("uq_notifications_reminder_channel", "appointment_id", "type", "channel", unique=True,
+              postgresql_where=text("type = 'REMINDER'"), sqlite_where=text("type = 'REMINDER'")),
+    )
 
     MAX_ATTEMPTS = 5
 
@@ -89,6 +93,9 @@ class Notification(Base):
     )
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
 
     def _ensure_pending(self):
         if self.status != DeliveryStatus.PENDING:
@@ -99,6 +106,8 @@ class Notification(Base):
         self.status = DeliveryStatus.SENT
         self.attempts = (self.attempts or 0) + 1
         self.next_attempt_at = None
+        self.sent_at = utcnow()
+        self.last_error = None
 
     def schedule_retry(self, at):
         self._ensure_pending()

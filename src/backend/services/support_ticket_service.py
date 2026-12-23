@@ -67,7 +67,9 @@ class SupportTicketService:
             if count_open_handoffs_for_user(self._database, actor.user_id) >= MAX_OPEN_TICKETS:
                 raise ConflictException(f"You already have {MAX_OPEN_TICKETS} open requests. Wait for a reply first.")
             hours = self._config.get("CHAT_RETENTION_HOURS", 720)
-            session = self._sessions.save(ChatSession(user_id=actor.user_id, status=ChatStatus.CLOSED,
+            session = self._sessions.save(ChatSession(user_id=actor.user_id,
+                                                      clinic_id=actor.clinic_id or self._config.get("DEFAULT_CLINIC_ID", 1),
+                                                      status=ChatStatus.CLOSED,
                                                       expires_at=now + timedelta(hours=hours)))
             self._messages.save(ChatMessage(session_id=session.session_id, sender=SENDER_BY_ROLE[actor.role],
                                             content=ticket_text(category, subject, message), created_at=now))

@@ -53,6 +53,7 @@ def find_overlap(rows):
 class ScheduleService:
     def __init__(self, database, config):
         self._database = database
+        self._config = config
         self._slot_minutes = config.get("SLOT_MINUTES", 30)
         self._doctors = DoctorDAO(database)
         self._hours = WorkingHoursDAO(database)
@@ -99,12 +100,14 @@ class ScheduleService:
             self._hours.delete_by_doctor(doctor.doctor_id)
             for row in new_rows:
                 self._hours.save(row)
-            self._drop_stale_slots(doctor, new_rows, now or utcnow())
+            self._drop_stale_slots(doctor, new_rows, now or utcnow(), actor.user_id)
             self._audit.record(actor.user_id, "WORKING_HOURS_UPDATED", "doctor", doctor.doctor_id)
         return self._hours.find_by_doctor(doctor.doctor_id)
 
-    def _drop_stale_slots(self, doctor, rows, now):
-        """Open slots outside the new hours must not stay bookable. BOOKED slots are never touched."""
+    def _drop_stale_slots(self, doctor, rows, now, actor_user_id):
+        """Open slots outside the new hours must not stay bookable. BOOKED slots are never cancelled: each one
+        outside the new hours opens a schedule conflict (staff queue + patient notification)."""
+        self._flag_booked_outside(doctor, rows, now, actor_user_id)
         open_slots = self._slots.lock_open_after(doctor.doctor_id, now)
         if not open_slots:
             return
@@ -117,6 +120,22 @@ class ScheduleService:
             if slot.slot_id in referenced:
                 slot.block()  # a cancelled appointment still points here
         self._slots.delete_by_ids([slot.slot_id for slot in stale if slot.slot_id not in referenced])
+
+    def _flag_booked_outside(self, doctor, rows, now, actor_user_id):
+        from ..models import ConflictCause
+        from .schedule_conflict_service import ScheduleConflictService
+
+        booked = self._appointments.find_booked_for_doctor_after(doctor.doctor_id, now)
+        zone = doctor.clinic.timezone
+        conflicts = ScheduleConflictService(self._database, self._config)
+        for appointment in booked:
+            start = to_local(appointment.slot.starts_at, zone)
+            end = to_local(appointment.slot.ends_at, zone)
+            inside = start.date() == end.date() and any(
+                row.weekday == start.weekday() and row.start_time <= start.time() and end.time() <= row.end_time
+                for row in rows)
+            if not inside:
+                conflicts.open_for(appointment, ConflictCause.HOURS_CHANGED, actor_user_id, now)
 
     @staticmethod
     def _parse_row(doctor_id, row):
@@ -155,7 +174,11 @@ class ScheduleService:
         created = 0
         with self._database.transaction():
             if candidates:
+                from .schedule_conflict_service import ScheduleConflictService
+
                 taken = self._slots.find_ranges(doctor.doctor_id, candidates[0][0], candidates[-1][1])
+                taken += ScheduleConflictService(self._database, self._config).time_off_ranges(
+                    doctor.doctor_id, candidates[0][0], candidates[-1][1])  # never create slots inside time off
                 new_slots = [AvailabilitySlot(doctor_id=doctor.doctor_id, starts_at=start, ends_at=end,
                                               status=SlotStatus.OPEN, version=0)
                              for start, end in candidates

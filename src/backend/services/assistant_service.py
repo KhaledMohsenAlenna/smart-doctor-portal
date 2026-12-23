@@ -109,7 +109,9 @@ class AssistantService:
         session = self._sessions.find_open_for_user(actor.user_id, now)
         if session is None and create:
             hours = self._config.get("CHAT_RETENTION_HOURS", 720)
-            session = self._sessions.save(ChatSession(user_id=actor.user_id, status=ChatStatus.ACTIVE,
+            session = self._sessions.save(ChatSession(user_id=actor.user_id,
+                                                      clinic_id=actor.clinic_id or self._config.get("DEFAULT_CLINIC_ID", 1),
+                                                      status=ChatStatus.ACTIVE,
                                                       expires_at=now + timedelta(hours=hours)))
         return session
 

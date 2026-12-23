@@ -31,3 +31,18 @@
   </div>
 </form>
 {% endmacro %}
+
+{#- Inline "are you sure?" without JavaScript: the first click opens the question, the second submits. -#}
+{% macro confirm_inline(action_url, label, question, confirm_label, fields=None, danger=True) %}
+<details class="confirm-inline">
+  <summary class="btn btn-small {{ 'btn-danger' if danger else 'btn-primary' }}">{{ label }}</summary>
+  <div class="confirm-inline-panel" role="group" aria-label="{{ question }}">
+    <p class="small">{{ question }}</p>
+    <form method="POST" action="{{ action_url }}" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for name, value in (fields or {}).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      <button class="btn btn-small {{ 'btn-danger' if danger else 'btn-primary' }}" type="submit">{{ confirm_label }}</button>
+    </form>
+  </div>
+</details>
+{% endmacro %}

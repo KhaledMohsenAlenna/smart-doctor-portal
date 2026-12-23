@@ -35,7 +35,10 @@ def workspace():
     actor = require_actor()
     schedule = service.day_schedule(actor, request.args.get("date"))
     hours = sorted(service.get_working_hours(actor), key=lambda row: (WEEKDAY_ORDER.index(row.weekday), row.start_time))
-    return render_template("doctor_workspace.html", schedule=schedule, hours=hours,
+    from ..services.schedule_conflict_service import ScheduleConflictService
+
+    time_off = ScheduleConflictService(database(), current_app.config).upcoming_time_off(actor)
+    return render_template("doctor_workspace.html", schedule=schedule, hours=hours, time_off=time_off,
                            weekday_names=WEEKDAY_NAMES, weekday_order=WEEKDAY_ORDER, empty_rows=2)
 
 

@@ -15,6 +15,8 @@ class ChatSession(Base):
 
     session_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    # the clinic whose staff handle this chat or ticket; None (older rows) means DEFAULT_CLINIC_ID
+    clinic_id: Mapped[Optional[int]] = mapped_column(ForeignKey("clinics.clinic_id"), nullable=True, index=True)
     status: Mapped[ChatStatus] = mapped_column(
         enum_column_type(ChatStatus), nullable=False, default=ChatStatus.ACTIVE
     )

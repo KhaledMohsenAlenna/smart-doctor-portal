@@ -4,8 +4,8 @@ Support queue: patient handoff requests (UC-18) and Contact-admin tickets from a
 (SupportTicketService), with a triage label, a draft reply from the
 clinic's approved documents, and an approval gate. Crisis, emergency and medical requests are
 escalated: no AI draft is offered and the reply must be written by staff.
-Patients ask the assistant of DEFAULT_CLINIC_ID (AuthService), so their chats belong to that
-clinic: an admin of another clinic sees an empty queue and log.
+Every chat and ticket records its clinic (patients ask the assistant of DEFAULT_CLINIC_ID; staff tickets
+belong to the sender's clinic), and an admin sees and answers only their own clinic's queue and log.
 """
 from datetime import timedelta
 
@@ -52,8 +52,21 @@ class AdminCopilotService:
     def _clinic_id(self, actor):
         return self._directory.admin_profile(actor).clinic_id
 
+    def _default_clinic_id(self):
+        return self._config.get("DEFAULT_CLINIC_ID", 1)
+
     def handles_patient_chats(self, actor):
-        return self._clinic_id(actor) == self._config.get("DEFAULT_CLINIC_ID", 1)
+        """Patients chat with the default clinic's assistant: other clinics see only their staff tickets."""
+        return self._clinic_id(actor) == self._default_clinic_id()
+
+    def _open_handoffs(self, actor):
+        return open_handoffs(self._database, self._clinic_id(actor), self._default_clinic_id())
+
+    def _in_clinic(self, actor, handoff):
+        session = self._sessions.find_by_id(handoff.session_id)
+        if session is None:
+            return False
+        return (session.clinic_id or self._default_clinic_id()) == self._clinic_id(actor)
 
     # ---------- support queue ----------
     def _request(self, session_id):
@@ -74,11 +87,9 @@ class AdminCopilotService:
         return (messages[0].content if messages else ""), "contact_form", role
 
     def support_queue(self, actor):
-        if not self.handles_patient_chats(actor):
-            return []
         draft_service = AssistantService(self._database, self._config, use_configured_llm=False)  # fast list drafts
         rows = []
-        for handoff in open_handoffs(self._database):
+        for handoff in self._open_handoffs(actor):
             question, source, role = self._request(handoff.session_id)
             label = triage(question)
             draft = None if label["escalate"] or not question else draft_service.preview(actor, question)
@@ -89,10 +100,8 @@ class AdminCopilotService:
 
     def queue_summary(self, actor):
         """The open tickets without AI drafts (fast): for the assistant's "open support tickets" answer."""
-        if not self.handles_patient_chats(actor):
-            return []
         rows = []
-        for handoff in open_handoffs(self._database):
+        for handoff in self._open_handoffs(actor):
             question, source, role = self._request(handoff.session_id)
             label = triage(question)
             rows.append({"handoff_id": handoff.handoff_id, "status": handoff.status.value, "question": question,
@@ -104,7 +113,7 @@ class AdminCopilotService:
 
     def _own_handoff(self, actor, handoff_id):
         handoff = self._handoffs.find_by_id(handoff_id)
-        if handoff is None or not self.handles_patient_chats(actor):
+        if handoff is None or not self._in_clinic(actor, handoff):
             raise NotFoundException("Support request not found.")
         return handoff
 
@@ -140,7 +149,7 @@ class AdminCopilotService:
         now = now or utcnow()
         with self._database.transaction():
             handoff = self._handoffs.find_by_id_for_update(handoff_id)
-            if handoff is None or not self.handles_patient_chats(actor):
+            if handoff is None or not self._in_clinic(actor, handoff):
                 raise NotFoundException("Support request not found.")
             if handoff.status == HandoffStatus.RESOLVED:
                 raise ConflictException("This request is already resolved.")
@@ -153,12 +162,11 @@ class AdminCopilotService:
 
     # ---------- RAG governance ----------
     def unanswered_queries(self, actor, limit=50, now=None):
-        if not self.handles_patient_chats(actor):
-            return []
         clinic_id = self._clinic_id(actor)
         knowledge = KnowledgeGovernanceService(self._database, self._config)
         rows = []
-        for message in recent_assistant_messages_without_citations(self._database):
+        for message in recent_assistant_messages_without_citations(self._database, clinic_id,
+                                                                   self._default_clinic_id()):
             if message.content not in ABSTAIN_TEXTS:
                 continue
             question = previous_patient_message(self._database, message)

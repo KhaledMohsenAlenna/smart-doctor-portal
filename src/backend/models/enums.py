@@ -73,6 +73,18 @@ class TokenType(str, Enum):
 class Channel(str, Enum):
     EMAIL = "EMAIL"
     SMS = "SMS"
+    WHATSAPP = "WHATSAPP"
+
+
+class ConflictCause(str, Enum):
+    TIME_OFF = "TIME_OFF"
+    SLOT_CLOSED = "SLOT_CLOSED"
+    HOURS_CHANGED = "HOURS_CHANGED"
+
+
+class ConflictStatus(str, Enum):
+    OPEN = "OPEN"
+    RESOLVED = "RESOLVED"
 
 
 class RecordAccessPolicy(str, Enum):

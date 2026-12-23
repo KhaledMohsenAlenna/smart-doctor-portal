@@ -1,16 +1,19 @@
-from .account import AuthToken, Session, User
+from .account import AuthToken, ConfirmationNonce, Session, User
 from .actor import Actor
 from .appointment import Appointment, Notification
 from .audit_event import AuditEvent
 from .base import Base, utcnow
 from .chat import ChatMessage, ChatSession, HandoffRequest
 from .clinic import BookingPolicy, Clinic, Specialty
+from .conflict import ScheduleConflict
 from .enums import (
     DOMAIN_ENUMS,
     AccountStatus,
     AppointmentStatus,
     Channel,
     ChatStatus,
+    ConflictCause,
+    ConflictStatus,
     DeliveryStatus,
     HandoffStatus,
     NotificationType,
@@ -48,6 +51,8 @@ ENTITY_CLASSES = (
     ChatMessage,
     HandoffRequest,
     AuditEvent,
+    ConfirmationNonce,
+    ScheduleConflict,
 )
 
 __all__ = [
@@ -78,6 +83,10 @@ __all__ = [
     "ChatMessage",
     "HandoffRequest",
     "AuditEvent",
+    "ConfirmationNonce",
+    "ScheduleConflict",
+    "ConflictCause",
+    "ConflictStatus",
     "Role",
     "AccountStatus",
     "SlotStatus",

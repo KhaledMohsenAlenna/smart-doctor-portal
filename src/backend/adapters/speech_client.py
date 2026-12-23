@@ -10,12 +10,13 @@ Audio and transcripts are never logged or stored; only the provider name and the
 """
 import json
 import logging
+import time
 import urllib.request
 import uuid
 
 from ..models.exceptions import SpeechUnavailableException
 from . import provider_health
-from .llm_client import GROQ_BASE_URL, OPENAI_BASE_URL
+from .llm_client import GROQ_BASE_URL, OPENAI_BASE_URL, accepts_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ class WhisperTranscriber:
         self._timeout = timeout_seconds
         self._url = base_url.rstrip("/") + "/audio/transcriptions"
 
-    def transcribe(self, audio, filename="speech.webm", mime="audio/webm", language=None):
+    def transcribe(self, audio, filename="speech.webm", mime="audio/webm", language=None, timeout=None):
         fields = {"model": self.model, "response_format": "json", "temperature": "0"}
         if language:
             fields["language"] = language  # ISO-639-1: "ar" or "en"
@@ -74,7 +75,7 @@ class WhisperTranscriber:
             "Authorization": f"Bearer {self._api_key}", "Content-Type": content_type,
             "Accept": "application/json", "User-Agent": _USER_AGENT})
         try:
-            raw, _ = _open(request, self._timeout)
+            raw, _ = _open(request, timeout or self._timeout)
             text = json.loads(raw.decode("utf-8")).get("text", "")
         except Exception as error:  # network, timeout, bad key, malformed body
             _fail(self.provider, "stt", error)
@@ -90,13 +91,13 @@ class ElevenLabsSynthesizer:
         self._timeout = timeout_seconds
         self._url = f"{base_url.rstrip('/')}/text-to-speech/{voice_id}"
 
-    def synthesize(self, text, language=None):
+    def synthesize(self, text, language=None, timeout=None):
         payload = {"text": text, "model_id": self.model}
         request = urllib.request.Request(self._url, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
             "xi-api-key": self._api_key, "Content-Type": "application/json", "Accept": "audio/mpeg",
             "User-Agent": _USER_AGENT})
         try:
-            audio, mime = _open(request, self._timeout)
+            audio, mime = _open(request, timeout or self._timeout)
         except Exception as error:
             _fail(self.provider, "tts", error)
         return audio, (mime or "audio/mpeg")
@@ -112,13 +113,13 @@ class OpenAISynthesizer:
         self._timeout = timeout_seconds
         self._url = base_url.rstrip("/") + "/audio/speech"
 
-    def synthesize(self, text, language=None):
+    def synthesize(self, text, language=None, timeout=None):
         payload = {"model": self.model, "input": text, "voice": self.voice, "response_format": "mp3"}
         request = urllib.request.Request(self._url, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json", "Accept": "audio/mpeg",
             "User-Agent": _USER_AGENT})
         try:
-            audio, mime = _open(request, self._timeout)
+            audio, mime = _open(request, timeout or self._timeout)
         except Exception as error:
             _fail(self.provider, "tts", error)
         return audio, (mime or "audio/mpeg")
@@ -128,20 +129,34 @@ class SpeechChain:
     """Tries each engine in order; raises SpeechUnavailableException only when all fail.
     last_provider names the engine that produced the last result."""
 
-    def __init__(self, engines):
+    MIN_ATTEMPT_SECONDS = 1.0
+
+    def __init__(self, engines, budget_seconds=None):
         self.engines = list(engines)
         self.providers = [engine.provider for engine in self.engines]
         self.last_provider = None
+        self.budget_seconds = budget_seconds
 
     def _run(self, method, *args, **kwargs):
         self.last_provider = None
+        deadline = time.monotonic() + self.budget_seconds if self.budget_seconds else None
         for engine in self.engines:
             if provider_health.is_suspended(engine.provider):
-                logger.info("speech_provider_skipped provider=%s reason=auth_failed_recently", engine.provider)
+                logger.info("speech_provider_skipped provider=%s reason=circuit_open", engine.provider)
                 continue
+            call = getattr(engine, method)
+            extra = {}
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining < self.MIN_ATTEMPT_SECONDS:
+                    logger.warning("speech_budget_exhausted provider=%s", engine.provider)
+                    break
+                if accepts_timeout(call):
+                    extra["timeout"] = min(remaining, getattr(engine, "_timeout", remaining))
             try:
-                result = getattr(engine, method)(*args, **kwargs)
+                result = call(*args, **kwargs, **extra)
                 self.last_provider = engine.provider
+                provider_health.record_success(engine.provider)
                 return result
             except SpeechUnavailableException:
                 logger.warning("speech_provider_unavailable provider=%s", engine.provider)
@@ -196,11 +211,11 @@ def build_stt(config):
     """SpeechChain of the usable STT engines, or None (the page uses the browser's SpeechRecognition)."""
     names = _engine_names(config, "STT_ENGINE", "STT_FALLBACK_ENGINE", STT_ENGINES)
     engines = [engine for index, name in enumerate(names) if (engine := _build_stt(name, config, index == 0))]
-    return SpeechChain(engines) if engines else None
+    return SpeechChain(engines, config.get("SPEECH_TOTAL_BUDGET_SECONDS")) if engines else None
 
 
 def build_tts(config):
     """SpeechChain of the usable TTS engines, or None (the page uses the browser's speechSynthesis)."""
     names = _engine_names(config, "TTS_ENGINE", "TTS_FALLBACK_ENGINE", TTS_ENGINES)
     engines = [engine for name in names if (engine := _build_tts(name, config))]
-    return SpeechChain(engines) if engines else None
+    return SpeechChain(engines, config.get("SPEECH_TOTAL_BUDGET_SECONDS")) if engines else None

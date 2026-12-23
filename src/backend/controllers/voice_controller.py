@@ -13,6 +13,8 @@ Audio and text are neither stored nor logged.
 """
 from pathlib import Path
 
+from ..middleware import rate_limit
+from ..middleware.rate_limit import rate_limited
 from flask import Blueprint, Response, current_app, request
 
 from ..adapters import provider_health
@@ -70,6 +72,7 @@ def config():
 
 
 @voice_api_bp.post("/transcribe")
+@rate_limited(rate_limit.STT_USER)
 @login_required
 def transcribe():
     upload = request.files.get("audio")
@@ -94,6 +97,7 @@ def transcribe():
 
 
 @voice_api_bp.post("/speak")
+@rate_limited(rate_limit.TTS_USER)
 @login_required
 def speak():
     body = json_body()
@@ -101,6 +105,7 @@ def speak():
     if not text:
         raise ValidationException("Nothing to read aloud.")
     text = text[:MAX_SPEAK_CHARS]
+    rate_limit.check(rate_limit.TTS_CHARS_DAY, weight=len(text))  # paid per character: a daily quota per user
     tts = build_tts(current_app.config)
     if tts is None:
         raise _unavailable("speech")

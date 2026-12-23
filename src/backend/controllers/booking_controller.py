@@ -3,6 +3,8 @@
 Searching doctors and viewing free slots is public; booking and managing appointments needs a
 patient login. The patient is always taken from the session, never from the request.
 """
+from ..middleware import rate_limit
+from ..middleware.rate_limit import rate_limited
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from ..middleware.auth import require_actor, role_required
@@ -45,6 +47,7 @@ def confirm_page(slot_id):
 
 
 @booking_bp.post("/book/<int:slot_id>")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def book(slot_id):
     view = _service().book(require_actor(), slot_id)
@@ -59,6 +62,7 @@ def my_appointments():
 
 
 @booking_bp.post("/appointments/<int:appointment_id>/cancel")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def cancel(appointment_id):
     view = _service().cancel(require_actor(), appointment_id, request.form.get("reason"))
@@ -76,6 +80,7 @@ def reschedule_page(appointment_id):
 
 
 @booking_bp.post("/appointments/<int:appointment_id>/reschedule")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def reschedule(appointment_id):
     view = _service().reschedule(require_actor(), appointment_id, request.form.get("slot_id"))
@@ -95,6 +100,7 @@ def api_doctor_slots(doctor_id):
 
 
 @booking_api_bp.post("/appointments")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def api_book():
     return json_ok(_service().book(require_actor(), json_body().get("slot_id")), 201)
@@ -113,6 +119,7 @@ def api_get_appointment(appointment_id):
 
 
 @booking_api_bp.post("/appointments/<int:appointment_id>/cancel")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def api_cancel(appointment_id):
     body = request.get_json(silent=True) or {}
@@ -120,6 +127,7 @@ def api_cancel(appointment_id):
 
 
 @booking_api_bp.post("/appointments/<int:appointment_id>/reschedule")
+@rate_limited(rate_limit.BOOKING_USER)
 @role_required(Role.PATIENT)
 def api_reschedule(appointment_id):
     return json_ok(_service().reschedule(require_actor(), appointment_id, json_body().get("slot_id")))

@@ -5,7 +5,7 @@ from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .base import Base, enum_column_type
+from .base import Base, enum_column_type, utcnow
 from .enums import AccountStatus, Role, TokenType
 from .exceptions import InvalidStateException
 
@@ -24,6 +24,7 @@ class User(Base):
     locked_until: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    preferred_language: Mapped[str] = mapped_column(String(2), nullable=False, default="en")
 
     MAX_FAILED_LOGINS = 5
     LOCK_MINUTES = 15
@@ -69,14 +70,35 @@ class Session(Base):
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     expires_at: Mapped[datetime] = mapped_column(nullable=False)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
 
     def is_expired(self, now):
         return self.revoked_at is not None or self.expires_at <= now
+
+    def is_idle(self, now, idle_minutes):
+        seen = self.last_seen_at or self.created_at
+        return bool(idle_minutes) and seen is not None and now - seen > timedelta(minutes=idle_minutes)
+
+    def revoke(self, now):
+        if self.revoked_at is None:
+            self.revoked_at = now
 
     def mark_used(self, now):
         if self.revoked_at is not None:
             raise InvalidStateException("Session is already revoked.")
         self.revoked_at = now
+
+
+class ConfirmationNonce(Base):
+    """A used two-step confirmation token: its nonce is stored so the token cannot be replayed."""
+    __tablename__ = "confirmation_nonces"
+
+    nonce: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    used_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
 
 
 class AuthToken(Base):

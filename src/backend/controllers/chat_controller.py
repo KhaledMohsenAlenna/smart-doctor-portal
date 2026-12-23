@@ -1,4 +1,6 @@
 """ChatController: patient dashboard with the clinic assistant (UC-17, UC-18) and /api/v1/chat."""
+from ..middleware import rate_limit
+from ..middleware.rate_limit import rate_limited
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
 from ..middleware.auth import require_actor, role_required
@@ -70,6 +72,7 @@ def dashboard():
 
 
 @chat_bp.post("/assistant/ask")
+@rate_limited(rate_limit.CHAT_USER, rate_limit.CHAT_USER_DAY)
 @role_required(Role.PATIENT)
 def ask():
     result = decorate(_assistant().ask(require_actor(), request.form.get("question")))
@@ -109,6 +112,7 @@ def api_conversation():
 
 
 @chat_api_bp.post("/messages")
+@rate_limited(rate_limit.CHAT_USER, rate_limit.CHAT_USER_DAY)
 @role_required(Role.PATIENT)
 def api_ask():
     return json_ok(decorate(_assistant().ask(require_actor(), json_body().get("question"))), 201)

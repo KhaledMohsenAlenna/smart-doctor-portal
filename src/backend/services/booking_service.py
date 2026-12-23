@@ -12,7 +12,6 @@ from ..daos.appointment_dao import AppointmentDAO
 from ..daos.booking_policy_dao import BookingPolicyDAO
 from ..daos.clinic_dao import ClinicDAO
 from ..daos.doctor_dao import DoctorDAO
-from ..daos.notification_dao import NotificationDAO
 from ..daos.patient_dao import PatientDAO
 from ..daos.slot_dao import SlotDAO
 from ..daos.specialty_dao import SpecialtyDAO
@@ -22,14 +21,22 @@ from ..models.base import to_local
 from ..models.exceptions import (ConflictException, ForbiddenException, NotFoundException,
                                  PolicyViolationException, SlotUnavailableException, ValidationException)
 from .audit_service import AuditService
+from .notification_service import NotificationService
 
 MAX_SLOTS_SHOWN = 200
 MAX_REASON_LENGTH = 255
 
 
+def _overlaps(first, second):
+    """Two slots overlap when each starts before the other ends (any doctor, any slot length)."""
+    return first.starts_at < second.ends_at and second.starts_at < first.ends_at
+
+
 class BookingService:
     def __init__(self, database, config=None):
         self._database = database
+        self._config = config or {}
+        self._require_verified_email = self._config.get("REQUIRE_EMAIL_VERIFICATION", True)
         self._doctors = DoctorDAO(database)
         self._clinics = ClinicDAO(database)
         self._specialties = SpecialtyDAO(database)
@@ -38,8 +45,11 @@ class BookingService:
         self._patients = PatientDAO(database)
         self._users = UserDAO(database)
         self._policies = BookingPolicyDAO(database)
-        self._notifications = NotificationDAO(database)
+        self._notifications = NotificationService(database, self._config)
         self._audit = AuditService(database)
+        from .schedule_conflict_service import ScheduleConflictService
+
+        self._conflicts = ScheduleConflictService(database, self._config)
 
     # ---------- helpers ----------
     def patient_for(self, actor):
@@ -85,7 +95,8 @@ class BookingService:
         policy = self._policies.get_or_default(doctor.clinic_id)
         is_booked = appointment.status == AppointmentStatus.BOOKED
         in_future = slot.starts_at > now
-        inside_window = is_booked and in_future and policy.is_cancellation_allowed(slot.starts_at, now)
+        clinic_changed = is_booked and in_future and self._conflicts.has_open_conflict(appointment.appointment_id)
+        inside_window = is_booked and in_future and (clinic_changed or policy.is_cancellation_allowed(slot.starts_at, now))
         view = {
             "appointment_id": appointment.appointment_id,
             "status": appointment.status.value,
@@ -97,7 +108,8 @@ class BookingService:
             "reschedule_count": appointment.reschedule_count,
             "upcoming": is_booked and in_future,
             "can_cancel": inside_window,
-            "can_reschedule": inside_window and policy.can_reschedule(appointment.reschedule_count),
+            "can_reschedule": inside_window and (clinic_changed or policy.can_reschedule(appointment.reschedule_count)),
+            "action_needed": clinic_changed,
             "cancel_window_hours": policy.cancel_window_hours,
         }
         view.update({key: value for key, value in self.slot_view(slot, zone).items() if key != "slot_id"})
@@ -149,8 +161,9 @@ class BookingService:
         now = now or utcnow()
         with self._database.transaction():
             user = self._users.find_by_id(actor.user_id)
-            if user is None or user.email_verified_at is None:
-                raise ForbiddenException("Verify your email before booking.")
+            if user is None or (self._require_verified_email and user.email_verified_at is None):
+                raise ForbiddenException("Confirm your e-mail before booking: open the link we sent you, or use "
+                                         "'Send the link again'.")
             # one booking at a time per patient, otherwise parallel requests all pass the limit below
             self._patients.find_by_id_for_update(patient.patient_id)
             slot = self._lock_bookable_slot(slot_id, now)
@@ -161,7 +174,7 @@ class BookingService:
                 raise PolicyViolationException(
                     f"You already have {len(upcoming)} upcoming appointments; the clinic allows "
                     f"{policy.max_active_per_patient}. Cancel one first.")
-            if any(item.slot.starts_at == slot.starts_at for item in upcoming):
+            if any(_overlaps(item.slot, slot) for item in upcoming):
                 raise ConflictException("You already have another appointment at this time.")
             slot.reserve()
             appointment = self._appointments.save(Appointment(
@@ -206,6 +219,8 @@ class BookingService:
             self._slots.lock_for_update([appointment.slot_id])
             appointment.cancel("PATIENT", reason, now)
             appointment.slot.release()
+            if self._conflicts.on_released(appointment, "PATIENT_CANCELLED", actor.user_id, now):
+                appointment.slot.block()  # the doctor is not available then: never reopen it for booking
             self._notifications.queue(appointment.appointment_id, actor.user_id, NotificationType.CANCELLED)
             self._audit.record(actor.user_id, "APPOINTMENT_CANCELLED", "appointment", appointment.appointment_id)
         return self.appointment_view(appointment, now)
@@ -216,6 +231,8 @@ class BookingService:
         if appointment.slot.starts_at <= now:
             raise ConflictException(f"A past appointment cannot be {verb}.")
         policy = self._policies.get_or_default(appointment.slot.doctor.clinic_id)
+        if self._conflicts.has_open_conflict(appointment.appointment_id):
+            return policy  # the clinic changed the schedule: the patient may always move or cancel
         if not policy.is_cancellation_allowed(appointment.slot.starts_at, now):
             raise PolicyViolationException(
                 f"Appointments can be {verb} online up to {policy.cancel_window_hours} hours before the start. "
@@ -234,7 +251,8 @@ class BookingService:
             self._patients.find_by_id_for_update(patient.patient_id)  # lock order: patient, appointment, slots
             old = self._own_appointment(patient, appointment_id, for_update=True)
             policy = self._check_change_allowed(old, now, "rescheduled")
-            if not policy.can_reschedule(old.reschedule_count):
+            clinic_changed = self._conflicts.has_open_conflict(old.appointment_id)
+            if not clinic_changed and not policy.can_reschedule(old.reschedule_count):
                 raise PolicyViolationException(
                     f"This appointment was already rescheduled {old.reschedule_count} times "
                     f"(limit {policy.max_reschedules}).")
@@ -243,15 +261,19 @@ class BookingService:
             if new_slot.doctor_id != old.slot.doctor_id:
                 raise ValidationException("A reschedule must keep the same doctor. Book a new appointment instead.")
             others = self._appointments.find_all_by(patient_id=patient.patient_id, status=AppointmentStatus.BOOKED)
-            if any(item is not old and item.slot.starts_at == new_slot.starts_at for item in others):
+            if any(item is not old and item.slot.starts_at > now and _overlaps(item.slot, new_slot) for item in others):
                 raise ConflictException("You already have another appointment at this time.")
             # one transaction: the old time is freed and the new one taken together, or nothing changes
             old.cancel("PATIENT", "RESCHEDULED", now)
             old.slot.release()
+            if self._conflicts.on_released(old, "PATIENT_RESCHEDULED", actor.user_id, now):
+                old.slot.block()
             new_slot.reserve()
             new = self._appointments.save(Appointment(
                 patient_id=patient.patient_id, slot_id=new_slot.slot_id, status=AppointmentStatus.BOOKED,
-                rescheduled_from_id=old.appointment_id, reschedule_count=old.reschedule_count + 1, created_at=now))
+                rescheduled_from_id=old.appointment_id,
+                # a move forced by the clinic does not use up one of the patient's reschedules
+                reschedule_count=old.reschedule_count + (0 if clinic_changed else 1), created_at=now))
             self._notifications.queue(new.appointment_id, actor.user_id, NotificationType.RESCHEDULED)
             self._audit.record(actor.user_id, "APPOINTMENT_RESCHEDULED", "appointment", new.appointment_id)
         return self.appointment_view(new, now)

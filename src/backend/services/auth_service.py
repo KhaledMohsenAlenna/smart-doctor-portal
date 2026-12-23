@@ -63,8 +63,9 @@ class AuthService:
         with self._database.transaction():
             if self._users.find_by_email(email) is not None:
                 raise ConflictException("An account with this email already exists.")
+            language = data.get("language") if data.get("language") in ("en", "ar") else "en"
             user = self._users.save(User(email=email, password_hash=User.hash_password(password), role=Role.PATIENT,
-                                         status=AccountStatus.ACTIVE, failed_logins=0))
+                                         status=AccountStatus.ACTIVE, failed_logins=0, preferred_language=language))
             self._patients.save(Patient(user_id=user.user_id, full_name=full_name, phone=phone))
             self._audit.record(user.user_id, "USER_REGISTERED", "user", user.user_id)
         return self.session_identity(user)

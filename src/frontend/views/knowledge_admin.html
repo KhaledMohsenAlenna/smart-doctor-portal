@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/confirm.html" import confirm_inline with context %}
 {% from "partials/ai_status.html" import confidence_badge, mode_badge, voice_script with context %}
 {% block title %}Knowledge base{% endblock %}
 {% block content %}
@@ -34,11 +35,8 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn btn-small btn-primary" type="submit">Publish</button>
               </form>
-              <form method="POST" action="{{ url_for('knowledge_admin.delete', document_id=d.document_id) }}" class="inline-form"
-                    onsubmit="return confirm('Delete this draft?')">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-small btn-danger" type="submit">Delete</button>
-              </form>
+              {{ confirm_inline(url_for('knowledge_admin.delete', document_id=d.document_id), 'Delete',
+                                'Delete this draft?', 'Yes, delete') }}
             {% else %}
               <form method="POST" action="{{ url_for('knowledge_admin.unpublish', document_id=d.document_id) }}" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

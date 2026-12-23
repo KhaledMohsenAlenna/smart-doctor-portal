@@ -6,19 +6,21 @@ from flask import current_app, g, request, session
 from ..models.actor import Actor
 from ..models.enums import Role
 from ..models.exceptions import ForbiddenException, UnauthenticatedException
+from ..services.account_service import SessionService
 from ..services.auth_service import AuthService
 
 SESSION_ACTOR_ID = "actor_id"
 SESSION_ROLE = "role"
 SESSION_CLINIC_ID = "clinic_id"
 SESSION_CSRF = "csrf_token"
+SESSION_ID = "sid"  # random id of the server-side session row (services/account_service.SessionService)
 CSRF_FORM_FIELD = "csrf_token"
 CSRF_HEADER = "X-Requested-With"
 CSRF_HEADER_VALUE = "fetch"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-def store_actor_in_session(user_id, role, clinic_id, display_name=None):
+def store_actor_in_session(user_id, role, clinic_id, display_name=None, session_id=None):
     language = session.get("ui_lang")  # the chosen UI language survives the new login session
     session.clear()
     if language:
@@ -28,6 +30,7 @@ def store_actor_in_session(user_id, role, clinic_id, display_name=None):
     session[SESSION_ACTOR_ID] = int(user_id)
     session[SESSION_ROLE] = role.value if isinstance(role, Role) else str(role)
     session[SESSION_CLINIC_ID] = int(clinic_id) if clinic_id is not None else None
+    session[SESSION_ID] = session_id
 
 
 def clear_actor_from_session():
@@ -52,9 +55,11 @@ def current_actor():
     except (TypeError, ValueError):
         session.clear()
         return None
-    auth = AuthService(current_app.extensions["database"], current_app.config)
-    if not auth.is_session_user_valid(actor.user_id, actor.role):
-        session.clear()
+    database = current_app.extensions["database"]
+    auth = AuthService(database, current_app.config)
+    if not SessionService(database, current_app.config).validate(session.get(SESSION_ID), actor.user_id) \
+            or not auth.is_session_user_valid(actor.user_id, actor.role):
+        session.clear()  # logged out elsewhere, password reset, idle too long, or account disabled
         return None
     g.actor = actor
     return actor

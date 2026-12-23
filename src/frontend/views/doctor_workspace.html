@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "partials/confirm.html" import confirm_inline with context %}
+{% from "partials/time_off_form.html" import time_off_form with context %}
 {% block title %}Doctor workspace{% endblock %}
 {% macro hours_row(weekday, start, end) %}
 <div class="hours-row">
@@ -29,7 +31,8 @@
       <h2 class="card-title" id="schedule-title">Schedule</h2>
       <form method="GET" action="{{ url_for('doctor.workspace') }}" class="date-nav">
         <a class="btn btn-small" href="{{ url_for('doctor.workspace', date=schedule.previous_date) }}" aria-label="Previous day">&larr;</a>
-        <input type="date" name="date" value="{{ schedule.date }}" aria-label="Day" onchange="this.form.submit()">
+        <input type="date" name="date" value="{{ schedule.date }}" aria-label="Day">
+        <button class="btn btn-small" type="submit">{{ t('Go') }}</button>
         <a class="btn btn-small" href="{{ url_for('doctor.workspace', date=schedule.next_date) }}" aria-label="Next day">&rarr;</a>
         <a class="btn btn-small" href="{{ url_for('doctor.workspace') }}">Today</a>
       </form>
@@ -45,13 +48,9 @@
           <td class="actions">
             {% if a.can_update %}
               {% for status, label in (('COMPLETED', 'Completed'), ('NO_SHOW', 'No-show')) %}
-              <form method="POST" action="{{ url_for('doctor.update_status', appointment_id=a.appointment_id) }}" class="inline-form"
-                    onsubmit="return confirm('Mark this appointment as {{ label }}? This cannot be undone.')">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="status" value="{{ status }}">
-                <input type="hidden" name="date" value="{{ schedule.date }}">
-                <button class="btn btn-small {{ 'btn-primary' if status == 'COMPLETED' else 'btn-danger' }}" type="submit">{{ label }}</button>
-              </form>
+              {{ confirm_inline(url_for('doctor.update_status', appointment_id=a.appointment_id), label,
+                                'Mark this appointment as ' ~ label ~ '? This cannot be undone.', 'Yes, mark ' ~ label,
+                                {'status': status, 'date': schedule.date}, danger=status != 'COMPLETED') }}
               {% endfor %}
             {% elif a.status == 'BOOKED' %}
               <span class="muted small">After start time</span>
@@ -98,5 +97,15 @@
       <button class="btn btn-primary" type="submit">Save working hours</button>
     </div>
   </form>
+</section>
+
+<section class="card spaced" id="time-off" aria-labelledby="time-off-title">
+  <h2 class="card-title" id="time-off-title">{{ t('Time off') }}</h2>
+  {% if time_off %}
+  <ul class="plain-list">
+    {% for item in time_off %}<li><strong>{{ item.from }}</strong> → <strong>{{ item.to }}</strong>{% if item.reason %} <span class="muted small">({{ item.reason }})</span>{% endif %}</li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted small">{{ t('No upcoming time off.') }}</p>{% endif %}
+  {{ time_off_form(url_for('schedule_conflicts.doctor_time_off')) }}
 </section>
 {% endblock %}

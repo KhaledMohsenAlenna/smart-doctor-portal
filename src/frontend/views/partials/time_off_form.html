@@ -1,0 +1,22 @@
+{#- Time-off form. action_url: the doctor's own route or the staff route for one doctor. -#}
+{% macro time_off_form(action_url, title_id='time-off-title') %}
+<form method="POST" action="{{ action_url }}" class="time-off-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="field-row">
+    <div><label class="label" for="{{ title_id }}-sd">{{ t('From date') }}</label>
+      <input type="date" id="{{ title_id }}-sd" name="start_date" required></div>
+    <div><label class="label" for="{{ title_id }}-st">{{ t('From time (optional)') }}</label>
+      <input type="time" id="{{ title_id }}-st" name="start_time"></div>
+  </div>
+  <div class="field-row">
+    <div><label class="label" for="{{ title_id }}-ed">{{ t('To date') }}</label>
+      <input type="date" id="{{ title_id }}-ed" name="end_date" required></div>
+    <div><label class="label" for="{{ title_id }}-et">{{ t('To time (optional)') }}</label>
+      <input type="time" id="{{ title_id }}-et" name="end_time"></div>
+  </div>
+  <label class="label" for="{{ title_id }}-r">{{ t('Reason (optional, internal)') }}</label>
+  <input id="{{ title_id }}-r" name="reason" maxlength="255">
+  <p class="muted small">{{ t('Without times the whole days are blocked. Booked patients are never cancelled automatically.') }}</p>
+  <button class="btn btn-primary" type="submit">{{ t('Review time off') }}…</button>
+</form>
+{% endmacro %}

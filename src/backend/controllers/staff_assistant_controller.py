@@ -5,6 +5,8 @@ POST /assistant/tools/ask      doctor or admin page form; the answer (text + con
 POST /api/v1/assistant/query   JSON {"question"}: patients get the chat answer (stored in their conversation, as
                                POST /api/v1/chat/messages); doctors and admins get a stateless answer.
 """
+from ..middleware import rate_limit
+from ..middleware.rate_limit import rate_limited
 from flask import Blueprint, current_app, redirect, request, session, url_for
 
 from ..middleware.auth import require_actor, role_required
@@ -36,6 +38,7 @@ def compact(result):
 
 
 @staff_assistant_bp.post("/assistant/tools/ask")
+@rate_limited(rate_limit.ASSISTANT_QUERY_USER)
 @role_required(Role.DOCTOR, Role.CLINIC_ADMIN)
 def staff_ask():
     actor = require_actor()
@@ -46,6 +49,7 @@ def staff_ask():
 
 
 @assistant_api_bp.post("/query")
+@rate_limited(rate_limit.ASSISTANT_QUERY_USER)
 @role_required(Role.PATIENT, Role.DOCTOR, Role.CLINIC_ADMIN)
 def api_query():
     actor, question = require_actor(), json_body().get("question")

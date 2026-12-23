@@ -31,6 +31,15 @@
     </nav>
   </header>
   <main class="page {% block page_class %}{% endblock %}">
+    {% if needs_email_verification() %}
+    <div class="banner banner-info verify-banner" role="status">
+      <span>{{ t('Confirm your e-mail to book appointments. Open the link we sent you.') }}</span>
+      <form method="POST" action="{{ url_for('auth.resend_verification') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small">{{ t('Send the link again') }}</button>
+      </form>
+    </div>
+    {% endif %}
     {% with flashes = get_flashed_messages(with_categories=true) %}
     {% for category, message in flashes %}
     <div class="banner banner-{{ category }}" role="alert">{{ message }}</div>

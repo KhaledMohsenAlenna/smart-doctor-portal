@@ -91,3 +91,13 @@ class LlmUnavailableException(ServiceUnavailableException):
 class SpeechUnavailableException(ServiceUnavailableException):
     error_code = "SPEECH_UNAVAILABLE"
     default_message = "Voice processing is temporarily unavailable."
+
+
+class TooManyRequestsException(DomainException):
+    status_code = 429
+    error_code = "RATE_LIMITED"
+    default_message = "Too many requests. Please wait a moment and try again."
+
+    def __init__(self, message=None, retry_after=60):
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(message, details={"retry_after_seconds": self.retry_after})

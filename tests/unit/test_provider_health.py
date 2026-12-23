@@ -100,8 +100,11 @@ def test_suspended_llm_provider_is_skipped_without_a_network_call(monkeypatch):
     assert len(calls) == 2  # both skipped: no waiting on calls that cannot succeed
 
 
-def test_rate_limit_does_not_suspend(monkeypatch):
+def test_rate_limit_opens_only_a_short_circuit(monkeypatch):
+    """429 is transient: the provider is skipped for 15 s (fallback answers), not for the 10-minute auth cool-down."""
     monkeypatch.setattr(speech_client, "_open", lambda request, timeout: (_ for _ in ()).throw(_http_error(429)))
     with pytest.raises(SpeechUnavailableException):
         build_stt({"STT_ENGINE": "groq", "GROQ_API_KEY": "g" * 30}).transcribe(b"audio")
-    assert not provider_health.is_suspended("groq")
+    assert provider_health.is_suspended("groq")
+    remaining = provider_health._suspended["groq"] - provider_health.time.monotonic()
+    assert remaining <= provider_health.TRANSIENT_BASE_COOLDOWN_SECONDS

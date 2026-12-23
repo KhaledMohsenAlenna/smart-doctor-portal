@@ -94,6 +94,30 @@ class Database:
         from ..models import Base
 
         Base.metadata.create_all(self._engine)
+        self._add_missing_sqlite_columns(Base.metadata)
+
+    def _add_missing_sqlite_columns(self, metadata):
+        """A dev SQLite file made by an older version lacks newer columns (create_all never alters a table).
+        Adds them in place: nullable, or with a constant default. PostgreSQL uses the versioned migrations."""
+        if not self.is_sqlite:
+            return
+        from datetime import datetime
+
+        with self._engine.begin() as connection:
+            for table in metadata.sorted_tables:
+                present = {row[1] for row in connection.exec_driver_sql(f'PRAGMA table_info("{table.name}")')}
+                for column in table.columns:
+                    if column.name in present:
+                        continue
+                    kind = column.type.compile(dialect=self._engine.dialect)
+                    default = column.default.arg if column.default is not None and column.default.is_scalar else None
+                    if default is None and column.default is not None and not column.nullable:
+                        default = datetime(1970, 1, 1) if "DATETIME" in kind.upper() else None
+                    clause = ""
+                    if default is not None:
+                        value = getattr(default, "value", default)
+                        clause = f" NOT NULL DEFAULT '{value}'" if not column.nullable else f" DEFAULT '{value}'"
+                    connection.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}{clause}')
 
     @property
     def is_sqlite(self):

@@ -1,0 +1,202 @@
+"""Pluggable message senders: e-mail, SMS and WhatsApp.
+
+NOTIFY_EMAIL_BACKEND      console (default) | smtp | none
+NOTIFY_SMS_BACKEND        console (default) | twilio | none
+NOTIFY_WHATSAPP_BACKEND   none (default) | console | twilio | meta   (meta = WhatsApp Business Cloud API)
+
+Every sender exposes send(OutgoingMessage) and raises DeliveryError(reason) on failure. Reasons are short codes
+(timeout, http_401, smtp_auth ...): message bodies, recipients and credentials are never logged or stored.
+SMS text is capped to one segment: 160 characters (GSM-7) or 70 when it needs Unicode (Arabic).
+WhatsApp note: outside a 24-hour customer-service window Meta only delivers pre-approved templates; configure the
+templates in WhatsApp Manager with the same wording as services/notification_templates.py.
+"""
+import base64
+import json
+import logging
+import re
+import smtplib
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import deque
+from dataclasses import dataclass
+from email.message import EmailMessage
+from email.utils import make_msgid
+
+from ..models.enums import Channel
+
+logger = logging.getLogger(__name__)
+
+SMS_GSM_LIMIT = 160
+SMS_UNICODE_LIMIT = 70
+_GSM7 = re.compile(r"^[A-Za-z0-9 @£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!\"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\\[~\]|€]*$")
+_USER_AGENT = "cliniccare-notify/1.0"
+
+
+class DeliveryError(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = str(reason)[:120]
+
+
+@dataclass
+class OutgoingMessage:
+    channel: Channel
+    to: str
+    body: str
+    subject: str = ""
+
+
+def sms_cap(text):
+    """One SMS segment: 160 GSM-7 characters, or 70 when the text needs Unicode (e.g. Arabic)."""
+    text = " ".join((text or "").split())
+    limit = SMS_GSM_LIMIT if _GSM7.match(text) else SMS_UNICODE_LIMIT
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def mask(address):
+    """For logs: 'mo***@example.test', '+2010****567'. Never the full address."""
+    address = address or ""
+    if "@" in address:
+        name, _, domain = address.partition("@")
+        return f"{name[:2]}***@{domain}"
+    return f"{address[:5]}****{address[-3:]}" if len(address) > 8 else "****"
+
+
+class ConsoleSender:
+    """Development / tests: logs a line and keeps the last messages in memory (outbox). Prints the body so a developer
+    can click a verification link; never configure it in production."""
+
+    def __init__(self, channel, keep=200):
+        self.channel = channel
+        self.outbox = deque(maxlen=keep)
+
+    def send(self, message):
+        self.outbox.append(message)
+        logger.info("notify_console channel=%s to=%s subject=%r\n%s", message.channel.value, mask(message.to),
+                    message.subject, message.body)
+        return "console"
+
+
+class SmtpSender:
+    def __init__(self, host, port, username, password, sender, security="starttls", timeout=10):
+        self._host, self._port, self._username, self._password = host, int(port), username, password
+        self._sender, self._security, self._timeout = sender, (security or "starttls").lower(), timeout
+        self.channel = Channel.EMAIL
+
+    def send(self, message):
+        email = EmailMessage()
+        email["From"] = self._sender
+        email["To"] = message.to
+        email["Subject"] = message.subject
+        email["Message-ID"] = make_msgid(domain=self._sender.rpartition("@")[2].strip("> ") or None)
+        email.set_content(message.body)
+        context = ssl.create_default_context()
+        try:
+            if self._security == "ssl":
+                server = smtplib.SMTP_SSL(self._host, self._port, timeout=self._timeout, context=context)
+            else:
+                server = smtplib.SMTP(self._host, self._port, timeout=self._timeout)
+            with server:
+                if self._security == "starttls":
+                    server.starttls(context=context)
+                if self._username:
+                    server.login(self._username, self._password or "")
+                server.send_message(email)
+        except smtplib.SMTPAuthenticationError as error:
+            raise DeliveryError("smtp_auth") from error
+        except smtplib.SMTPRecipientsRefused as error:
+            raise DeliveryError("smtp_recipient_refused") from error
+        except (smtplib.SMTPException, OSError) as error:
+            raise DeliveryError(f"smtp_{type(error).__name__}") from error
+        return "smtp"
+
+
+def _http(request, timeout):
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as error:
+        raise DeliveryError(f"http_{error.code}") from error
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise DeliveryError("timeout" if "timed out" in str(error).lower() else "network_unreachable") from error
+
+
+class TwilioSender:
+    """Twilio Programmable Messaging: SMS, or WhatsApp when `whatsapp=True` (numbers get the 'whatsapp:' prefix)."""
+    API = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+
+    def __init__(self, account_sid, auth_token, from_number, whatsapp=False, timeout=10):
+        self._url = self.API.format(sid=urllib.parse.quote(account_sid))
+        self._auth = base64.b64encode(f"{account_sid}:{auth_token}".encode()).decode()
+        self._from, self._whatsapp, self._timeout = from_number, whatsapp, timeout
+        self.channel = Channel.WHATSAPP if whatsapp else Channel.SMS
+
+    def send(self, message):
+        prefix = "whatsapp:" if self._whatsapp else ""
+        body = message.body if self._whatsapp else sms_cap(message.body)
+        data = urllib.parse.urlencode({"To": prefix + message.to, "From": prefix + self._from, "Body": body}).encode()
+        request = urllib.request.Request(self._url, data=data, method="POST", headers={
+            "Authorization": f"Basic {self._auth}", "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json", "User-Agent": _USER_AGENT})
+        _http(request, self._timeout)
+        return "twilio"
+
+
+class WhatsAppCloudSender:
+    """Meta WhatsApp Business Cloud API (free-form text inside the 24-hour window; templates otherwise)."""
+    API = "https://graph.facebook.com/v20.0/{phone_id}/messages"
+
+    def __init__(self, token, phone_number_id, timeout=10):
+        self._url = self.API.format(phone_id=urllib.parse.quote(str(phone_number_id)))
+        self._token, self._timeout = token, timeout
+        self.channel = Channel.WHATSAPP
+
+    def send(self, message):
+        payload = {"messaging_product": "whatsapp", "to": message.to.lstrip("+"), "type": "text",
+                   "text": {"preview_url": False, "body": message.body[:4096]}}
+        request = urllib.request.Request(self._url, data=json.dumps(payload).encode(), method="POST", headers={
+            "Authorization": f"Bearer {self._token}", "Content-Type": "application/json", "User-Agent": _USER_AGENT})
+        _http(request, self._timeout)
+        return "meta"
+
+
+def _build(channel, backend, config):
+    backend = (backend or "none").strip().lower()
+    timeout = config.get("NOTIFY_TIMEOUT_SECONDS", 10)
+    if backend == "console":
+        return ConsoleSender(channel)
+    if channel == Channel.EMAIL and backend == "smtp" and config.get("SMTP_HOST"):
+        return SmtpSender(config["SMTP_HOST"], config.get("SMTP_PORT", 587), config.get("SMTP_USERNAME"),
+                          config.get("SMTP_PASSWORD"), config.get("SMTP_FROM"), config.get("SMTP_SECURITY"), timeout)
+    if backend == "twilio" and config.get("TWILIO_ACCOUNT_SID") and config.get("TWILIO_AUTH_TOKEN"):
+        if channel == Channel.SMS and config.get("TWILIO_SMS_FROM"):
+            return TwilioSender(config["TWILIO_ACCOUNT_SID"], config["TWILIO_AUTH_TOKEN"], config["TWILIO_SMS_FROM"],
+                                timeout=timeout)
+        if channel == Channel.WHATSAPP and config.get("TWILIO_WHATSAPP_FROM"):
+            return TwilioSender(config["TWILIO_ACCOUNT_SID"], config["TWILIO_AUTH_TOKEN"],
+                                config["TWILIO_WHATSAPP_FROM"], whatsapp=True, timeout=timeout)
+    if channel == Channel.WHATSAPP and backend == "meta" and config.get("WHATSAPP_CLOUD_TOKEN") \
+            and config.get("WHATSAPP_PHONE_NUMBER_ID"):
+        return WhatsAppCloudSender(config["WHATSAPP_CLOUD_TOKEN"], config["WHATSAPP_PHONE_NUMBER_ID"], timeout)
+    if backend not in ("none", ""):
+        logger.warning("notify_backend_unusable channel=%s backend=%s (missing settings)", channel.value, backend)
+    return None
+
+
+def build_senders(config):
+    """{Channel: sender or None}. A channel without a sender is skipped when queueing and fails when dispatching."""
+    return {
+        Channel.EMAIL: _build(Channel.EMAIL, config.get("NOTIFY_EMAIL_BACKEND"), config),
+        Channel.SMS: _build(Channel.SMS, config.get("NOTIFY_SMS_BACKEND"), config),
+        Channel.WHATSAPP: _build(Channel.WHATSAPP, config.get("NOTIFY_WHATSAPP_BACKEND"), config),
+    }
+
+
+def senders_for(app):
+    """One set of senders per app (console outboxes survive between requests; tests read them)."""
+    senders = app.extensions.get("notify_senders")
+    if senders is None:
+        senders = app.extensions["notify_senders"] = build_senders(app.config)
+    return senders

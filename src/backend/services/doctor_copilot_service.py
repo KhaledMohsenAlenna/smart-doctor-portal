@@ -9,13 +9,13 @@ because the schema stores no clinical notes.
 from datetime import datetime, time, timedelta
 
 from ..daos.appointment_dao import AppointmentDAO
-from ..daos.notification_dao import NotificationDAO
 from ..daos.slot_dao import SlotDAO
 from ..daos.working_hours_dao import WorkingHoursDAO
 from ..models import AppointmentStatus, NotificationType, SlotStatus, utcnow
 from ..models.base import local_to_utc, to_local
 from ..models.exceptions import ConflictException, ForbiddenException, NotFoundException, ValidationException
 from .audit_service import AuditService
+from .notification_service import NotificationService
 from .knowledge_governance_service import KnowledgeGovernanceService
 from .schedule_service import ScheduleService, compute_slot_times
 from .validation import parse_iso_date
@@ -35,7 +35,7 @@ class DoctorCopilotService:
         self._appointments = AppointmentDAO(database)
         self._slots = SlotDAO(database)
         self._hours = WorkingHoursDAO(database)
-        self._notifications = NotificationDAO(database)
+        self._notifications = NotificationService(database, config)
         self._audit = AuditService(database)
 
     def doctor_for(self, actor):
@@ -78,7 +78,7 @@ class DoctorCopilotService:
         return [{"slot_id": slot.slot_id, "status": slot.status.value,
                  "start": to_local(slot.starts_at, zone).strftime("%H:%M"),
                  "end": to_local(slot.ends_at, zone).strftime("%H:%M"),
-                 "can_close": slot.status == SlotStatus.OPEN and slot.starts_at > now,
+                 "can_close": slot.status in (SlotStatus.OPEN, SlotStatus.BOOKED) and slot.starts_at > now,
                  "can_reopen": slot.status == SlotStatus.BLOCKED and slot.starts_at > now}
                 for slot in self._slots.find_for_doctor_between(doctor.doctor_id, start, end)]
 
@@ -96,8 +96,8 @@ class DoctorCopilotService:
             raise ValidationException("Unknown slot action.")
         if slot.starts_at <= now:
             raise ConflictException("Past slots cannot be changed.")
-        if action == "close" and slot.status != SlotStatus.OPEN:
-            raise ConflictException("Only an open slot can be closed. Booked slots stay with the patient.")
+        if action == "close" and slot.status not in (SlotStatus.OPEN, SlotStatus.BOOKED):
+            raise ConflictException("This slot is already closed.")
         if action == "reopen":
             if slot.status != SlotStatus.BLOCKED:
                 raise ConflictException("Only a closed (blocked) slot can be reopened.")
@@ -114,6 +114,11 @@ class DoctorCopilotService:
         self._check_slot_action(doctor, slot, action, now)
         local = to_local(slot.starts_at, doctor.clinic.timezone)
         when = f"{local:%A %d %B %Y, %H:%M} ({doctor.clinic.timezone})"
+        if action == "close" and slot.status == SlotStatus.BOOKED:
+            return {"title": "Close a booked slot", "summary": [f"Slot: {when}", "A patient is booked at this time"],
+                    "warnings": ["The appointment is NOT cancelled. The patient is notified to reschedule or cancel, "
+                                 "and the clinic staff see it in the conflict queue until it is handled. "
+                                 "The time will not be offered to anyone else."]}
         if action == "close":
             return {"title": "Close an open slot", "summary": [f"Slot: {when}", "New status: BLOCKED"],
                     "warnings": ["Patients will no longer be able to book this time."]}
@@ -126,7 +131,15 @@ class DoctorCopilotService:
         with self._database.transaction():
             slot = self._own_slot(doctor, slot_id, for_update=True)
             self._check_slot_action(doctor, slot, action, now)  # again: the slot may have changed meanwhile
-            if action == "close":
+            if action == "close" and slot.status == SlotStatus.BOOKED:
+                from ..models import AppointmentStatus, ConflictCause
+                from .schedule_conflict_service import ScheduleConflictService
+
+                appointment = self._appointments.find_one_by(slot_id=slot.slot_id, status=AppointmentStatus.BOOKED)
+                if appointment is not None:
+                    ScheduleConflictService(self._database, self._config).open_for(
+                        appointment, ConflictCause.SLOT_CLOSED, actor.user_id, now)
+            elif action == "close":
                 slot.block()
             else:
                 slot.reopen()
@@ -196,6 +209,8 @@ class DoctorCopilotService:
                and item.slot.starts_at < appointment.slot.ends_at and appointment.slot.starts_at < item.slot.ends_at
                for item in others):
             flags.append("Overlapping booking with another doctor (details hidden)")
+        with self._database.transaction():  # reading a patient's history is a PHI access: audited
+            self._audit.record(actor.user_id, "PATIENT_HISTORY_VIEWED", "appointment", appointment.appointment_id)
         return {"appointment_id": appointment.appointment_id, "patient_name": appointment.patient.full_name,
                 "start": f"{to_local(appointment.slot.starts_at, zone):%A %d %B %Y, %H:%M}",
                 "status": appointment.status.value, "past_counts": counts,

@@ -52,37 +52,57 @@ $env:DATABASE_URL="sqlite:///portal_dev.db"
 
 On macOS / Linux use `.venv/bin/...` and `export DATABASE_URL=sqlite:///portal_dev.db`.
 
-### Option B – PostgreSQL + pgvector (project database)
+### Option B – Docker Compose (PostgreSQL + pgvector, app, worker)
 
 Needs Docker Desktop.
 
 ```bash
-cp deployment/.env.example .env
-docker compose -f deployment/docker-compose.yml --env-file .env up -d
-pip install -r requirements.txt
-python deployment/seed.py --apply-schema
-flask --app "src.backend.app:create_app('development')" run
+cp deployment/.env.example .env          # set SECRET_KEY; change POSTGRES_PORT if 5432 is taken
+docker compose -f deployment/docker-compose.yml --env-file .env up -d --build
+docker compose -f deployment/docker-compose.yml --env-file .env exec app python deployment/seed.py
 ```
 
-Open http://localhost:5000. Demo accounts (password `ClinicCare2026`):
+* `db` – PostgreSQL 16 with pgvector.
+* `app` – runs `deployment/migrate.py` (versioned, advisory-locked migrations: `deployment/schema.sql` is
+  the baseline, then `deployment/migrations/NNNN_*.sql`, recorded in `schema_migrations`), then gunicorn.
+* `worker` – `python -m backend.worker`: sends queued notifications (e-mail / SMS / WhatsApp, with retries),
+  queues 24-hour reminders and purges expired chats, confirmation nonces and sessions.
 
-| Role | Email |
-| --- | --- |
-| Patient | mona.hassan@example.test |
-| Doctor | dr.ahmed@cliniccare.test |
-| Clinic admin | admin@cliniccare.test |
+To run the app on the host against the containerised database instead:
+`pip install -r requirements.txt`, `python deployment/migrate.py`, `python deployment/seed.py`, then
+`flask --app "src.backend.app:create_app('development')" run`.
+
+Open http://localhost:5000. `deployment/seed.py` creates development accounts (password from
+`SEED_DEFAULT_PASSWORD`); they are listed in the seed script only and never shown on the sign-in page.
+Never run the seed against a production database.
 
 The assistant works without any API key (it answers with the matching sentences of the clinic
-documents). With `GEMINI_API_KEY` set and `google-genai` installed, Gemini writes the answer from
-the same documents.
+documents). With a Groq, OpenAI or Gemini key the LLM writes the answer from the same documents;
+providers fail over within `LLM_TOTAL_BUDGET_SECONDS`.
+
+### Production checklist
+
+* `FLASK_CONFIG=production` and a random `SECRET_KEY` of 32+ characters (the app refuses to start otherwise).
+* HTTPS in front of the app, `TRUSTED_PROXY_COUNT` set to the number of proxies, `PUBLIC_BASE_URL` set.
+* More than one gunicorn worker or host: `RATE_LIMIT_BACKEND=redis` and `REDIS_URL`.
+* Real notification senders: `NOTIFY_EMAIL_BACKEND=smtp` (+ `SMTP_*`), optionally Twilio or WhatsApp Cloud.
+* A non-default `POSTGRES_PASSWORD`.
 
 ### Tests
+
+Fast run, in-memory SQLite (no server needed):
 
 ```powershell
 .venv\Scripts\pytest
 ```
 
-124 tests on an in-memory SQLite database; no server needed.
+Full run on real PostgreSQL + pgvector inside Docker Compose, including the two-process double-booking
+race tests (`tests/integration/test_concurrency_pg.py`):
+
+```bash
+docker compose -f deployment/docker-compose.yml up -d db
+docker compose -f deployment/docker-compose.yml --profile test run --rm tests
+```
 
 ## Screens
 

@@ -1,0 +1,32 @@
+{#- Schedule-conflict queue (admin ops and reception console). conflicts: ScheduleConflictService.queue(). -#}
+{% from "partials/confirm.html" import review_button with context %}
+<section class="card" id="conflicts" aria-labelledby="conflicts-title">
+  <h2 class="card-title" id="conflicts-title">{{ t('Schedule conflicts') }}
+    {% if conflicts %}<span class="badge badge-warning">{{ conflicts|length }}</span>{% endif %}</h2>
+  <p class="muted small">{{ t('Booked appointments hit by a schedule change. They were not cancelled: call the patient, then keep or cancel.') }}</p>
+  {% if conflicts %}
+  <div class="table-wrap">
+  <table class="table">
+    <caption class="visually-hidden">{{ t('Schedule conflicts') }}</caption>
+    <thead><tr><th scope="col">{{ t('When') }}</th><th scope="col">{{ t('Patient') }}</th><th scope="col">{{ t('Doctor') }}</th>
+      <th scope="col">{{ t('Cause') }}</th><th scope="col">{{ t('Actions') }}</th></tr></thead>
+    <tbody>
+    {% for c in conflicts %}
+      <tr class="{{ 'row-urgent' if c.urgent else '' }}">
+        <td>{{ c.when }}{% if c.urgent %} <span class="badge badge-danger">{{ t('Under 24 h') }}</span>{% endif %}</td>
+        <td>{{ c.patient }}{% if c.phone %}<br><a href="tel:{{ c.phone }}" class="small" dir="ltr">{{ c.phone }}</a>{% endif %}</td>
+        <td>{{ c.doctor }}</td>
+        <td>{{ t(c.cause_label) }}</td>
+        <td class="actions">
+          {{ review_button(url_for('schedule_conflicts.resolve_conflict', conflict_id=c.conflict_id, action='keep'), t('Keep')) }}
+          {{ review_button(url_for('schedule_conflicts.resolve_conflict', conflict_id=c.conflict_id, action='cancel'), t('Cancel for patient'), danger=True) }}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">{{ t('No open conflicts.') }}</p>
+  {% endif %}
+</section>

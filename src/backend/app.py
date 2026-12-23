@@ -20,9 +20,11 @@ from werkzeug.exceptions import HTTPException
 from .adapters import provider_health
 from .daos.database import Database
 from .i18n import LANGUAGES, SESSION_LANGUAGE, current_language, text_direction, translate
+from .middleware import rate_limit
 from .middleware.auth import csrf_token, current_actor, verify_csrf
+from .middleware.security import apply_security_headers
 from .models import Role
-from .models.exceptions import DomainException, UnauthenticatedException
+from .models.exceptions import DomainException, TooManyRequestsException, UnauthenticatedException
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_ROOT = PROJECT_ROOT / "src" / "frontend"
@@ -64,7 +66,6 @@ class Config:
     NAME = "development"
     DEBUG = True
     TESTING = False
-    SHOW_DEMO_CREDENTIALS = True
     DATABASE_URL_ENV = "DATABASE_URL"
     DEFAULT_DATABASE_URL = "postgresql+psycopg://portal:portal_dev_password@localhost:5432/portal"
 
@@ -82,7 +83,6 @@ class Config:
             "PERMANENT_SESSION_LIFETIME": timedelta(hours=8),
             "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
             "DEFAULT_CLINIC_ID": int(_env("DEFAULT_CLINIC_ID", 1)),
-            "SHOW_DEMO_CREDENTIALS": _env_bool("SHOW_DEMO_CREDENTIALS", cls.SHOW_DEMO_CREDENTIALS),
             "SEED_DEFAULT_PASSWORD": _env("SEED_DEFAULT_PASSWORD", "ClinicCare2026"),
             # Length of one bookable slot; the data dictionary has no column for it.
             "SLOT_MINUTES": int(_env("SLOT_MINUTES", 30)),
@@ -95,7 +95,9 @@ class Config:
             "OPENAI_MODEL": _env("OPENAI_MODEL"),
             "GEMINI_API_KEY": _env("GEMINI_API_KEY"),
             "GEMINI_MODEL": _env("GEMINI_MODEL", "gemini-3.8-flash"),
-            "LLM_TIMEOUT_SECONDS": int(_env("LLM_TIMEOUT_SECONDS", 20)),
+            "LLM_TIMEOUT_SECONDS": int(_env("LLM_TIMEOUT_SECONDS", 8)),
+            # whole provider chain for one answer; past it the extractive answer is returned
+            "LLM_TOTAL_BUDGET_SECONDS": float(_env("LLM_TOTAL_BUDGET_SECONDS", 12)),
             "EMBEDDING_BACKEND": _env("EMBEDDING_BACKEND", "hash"),
             "EMBEDDING_MODEL": _env("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
             "RAG_TOP_K": int(_env("RAG_TOP_K", 5)),
@@ -113,7 +115,34 @@ class Config:
             "ELEVENLABS_MODEL": _env("ELEVENLABS_MODEL"),
             "OPENAI_TTS_MODEL": _env("OPENAI_TTS_MODEL"),
             "OPENAI_TTS_VOICE": _env("OPENAI_TTS_VOICE"),
-            "SPEECH_TIMEOUT_SECONDS": int(_env("SPEECH_TIMEOUT_SECONDS", 20)),
+            "SPEECH_TIMEOUT_SECONDS": int(_env("SPEECH_TIMEOUT_SECONDS", 10)),
+            "SPEECH_TOTAL_BUDGET_SECONDS": float(_env("SPEECH_TOTAL_BUDGET_SECONDS", 15)),
+            # security
+            "PUBLIC_BASE_URL": _env("PUBLIC_BASE_URL", "http://localhost:5000"),
+            "TRUSTED_PROXY_COUNT": int(_env("TRUSTED_PROXY_COUNT", 0)),
+            "SESSION_IDLE_MINUTES": int(_env("SESSION_IDLE_MINUTES", 120)),
+            "REQUIRE_EMAIL_VERIFICATION": _env_bool("REQUIRE_EMAIL_VERIFICATION", True),
+            "RATE_LIMIT_ENABLED": _env_bool("RATE_LIMIT_ENABLED", True),
+            "RATE_LIMIT_BACKEND": _env("RATE_LIMIT_BACKEND", "memory"),   # memory | redis
+            "REDIS_URL": _env("REDIS_URL"),
+            # notifications (adapters/notify.py): console | smtp | none, console | twilio | none, console | twilio | meta | none
+            "NOTIFY_EMAIL_BACKEND": _env("NOTIFY_EMAIL_BACKEND", "console"),
+            "NOTIFY_SMS_BACKEND": _env("NOTIFY_SMS_BACKEND", "console"),
+            "NOTIFY_WHATSAPP_BACKEND": _env("NOTIFY_WHATSAPP_BACKEND", "none"),
+            "NOTIFY_DEFAULT_CHANNELS": _env("NOTIFY_DEFAULT_CHANNELS", "EMAIL"),  # comma list: EMAIL,SMS,WHATSAPP
+            "SMTP_HOST": _env("SMTP_HOST"),
+            "SMTP_PORT": int(_env("SMTP_PORT", 587)),
+            "SMTP_USERNAME": _env("SMTP_USERNAME"),
+            "SMTP_PASSWORD": _env("SMTP_PASSWORD"),
+            "SMTP_FROM": _env("SMTP_FROM", "ClinicCare <no-reply@cliniccare.local>"),
+            "SMTP_SECURITY": _env("SMTP_SECURITY", "starttls"),  # starttls | ssl | none
+            "TWILIO_ACCOUNT_SID": _env("TWILIO_ACCOUNT_SID"),
+            "TWILIO_AUTH_TOKEN": _env("TWILIO_AUTH_TOKEN"),
+            "TWILIO_SMS_FROM": _env("TWILIO_SMS_FROM"),
+            "TWILIO_WHATSAPP_FROM": _env("TWILIO_WHATSAPP_FROM"),
+            "WHATSAPP_CLOUD_TOKEN": _env("WHATSAPP_CLOUD_TOKEN"),
+            "WHATSAPP_PHONE_NUMBER_ID": _env("WHATSAPP_PHONE_NUMBER_ID"),
+            "NOTIFY_TIMEOUT_SECONDS": int(_env("NOTIFY_TIMEOUT_SECONDS", 10)),
             "TTS_VOICE_EN": _env("TTS_VOICE_EN", "en-US-AriaNeural"),  # not read by any engine (legacy edge-tts names)
             "TTS_VOICE_AR": _env("TTS_VOICE_AR", "ar-EG-SalmaNeural"),
         }
@@ -137,6 +166,9 @@ class TestingConfig(Config):
         for key in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY"):
             values[key] = None
         values["LLM_PROVIDER"] = "none"
+        values["NOTIFY_EMAIL_BACKEND"] = values["NOTIFY_SMS_BACKEND"] = "console"
+        values["NOTIFY_WHATSAPP_BACKEND"] = "none"
+        values["RATE_LIMIT_BACKEND"] = "memory"
         values["EMBEDDING_BACKEND"] = "hash"
         return values
 
@@ -144,17 +176,21 @@ class TestingConfig(Config):
 class ProductionConfig(Config):
     NAME = "production"
     DEBUG = False
-    SHOW_DEMO_CREDENTIALS = False
 
     @classmethod
     def load(cls):
-        if not os.environ.get("SECRET_KEY"):
-            raise RuntimeError("SECRET_KEY must be set in production.")
+        secret = os.environ.get("SECRET_KEY") or ""
+        if len(secret) < 32 or secret in INSECURE_SECRETS:
+            raise RuntimeError("SECRET_KEY must be set to a random value of at least 32 characters in production.")
         values = super().load()
-        values["SESSION_COOKIE_SECURE"] = True
-        values["SHOW_DEMO_CREDENTIALS"] = False
+        values["SESSION_COOKIE_SECURE"] = _env_bool("SESSION_COOKIE_SECURE", True)
+        values["SESSION_COOKIE_NAME"] = "__Host-session" if values["SESSION_COOKIE_SECURE"] else "session"
+        if "portal_dev_password" in values["DATABASE_URL"]:
+            logger.warning("config_insecure name=DATABASE_URL problem=default_password")
         return values
 
+
+INSECURE_SECRETS = {"dev-only-insecure-secret-key", "change-me-to-a-long-random-string"}
 
 CONFIGS = {"development": DevelopmentConfig, "testing": TestingConfig, "production": ProductionConfig}
 
@@ -218,7 +254,8 @@ def _register_request_hooks(app):
     @app.after_request
     def _expose_request_id(response):
         response.headers[REQUEST_ID_HEADER] = get_request_id()
-        return response
+        return apply_security_headers(response, production=app.config["CONFIG_NAME"] == "production",
+                                      signed_in=getattr(g, "actor", None) is not None)
 
     @app.context_processor
     def _template_globals():
@@ -230,18 +267,26 @@ def _register_request_hooks(app):
             "display_name": session_display_name(),
             "has_endpoint": lambda name: name in app.view_functions,
             "nav_links": [(endpoint, label) for endpoint, label in links if endpoint in app.view_functions],
-            "show_demo_credentials": app.config["SHOW_DEMO_CREDENTIALS"],
             "ui_lang": current_language(),
             "ui_dir": text_direction(),
             "t": translate,
             "system_status": lambda: system_status(app),
             "welcome": lambda: _welcome(app),
+            "needs_email_verification": lambda: _needs_email_verification(app, actor),
         }
 
 
 def _register_error_handlers(app):
     @app.errorhandler(DomainException)
     def _domain_error(error):
+        if isinstance(error, TooManyRequestsException):
+            if _wants_json():
+                response = _error_json(429, error.error_code, error.message, error.details)
+            else:
+                response = app.make_response((render_template("error.html", request_id=get_request_id(),
+                                                              title="Too many requests", message=error.message), 429))
+            response.headers["Retry-After"] = str(error.retry_after)
+            return response
         if _wants_json():
             return _error_json(error.status_code, error.error_code, error.message, error.details)
         if isinstance(error, UnauthenticatedException) and "auth.login" in app.view_functions:
@@ -272,6 +317,16 @@ def _register_controller_blueprints(app):
         for value in vars(module).values():
             if isinstance(value, Blueprint) and value.name not in app.blueprints:
                 app.register_blueprint(value)
+
+
+def _needs_email_verification(app, actor):
+    """Patients who have not confirmed their e-mail see a banner with a re-send button (booking needs it)."""
+    if actor is None or actor.role != Role.PATIENT or not app.config.get("REQUIRE_EMAIL_VERIFICATION", True):
+        return False
+    from .daos.user_dao import UserDAO
+
+    user = UserDAO(app.extensions["database"]).find_by_id(actor.user_id)
+    return user is not None and user.email_verified_at is None
 
 
 def _welcome(app):
@@ -346,9 +401,15 @@ def create_app(config_name=None, overrides=None):
     logging.basicConfig(level=logging.DEBUG if app.config["DEBUG"] else logging.INFO)
     for key_name, problem in provider_health.key_report(app.config).items():  # names only, never values
         logger.warning("config_key_unusable name=%s problem=%s (provider skipped; fallback used)", key_name, problem)
+    if app.config["TRUSTED_PROXY_COUNT"]:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        count = app.config["TRUSTED_PROXY_COUNT"]  # real client IP for rate limits and the audit log
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=count, x_proto=count, x_host=count)
     database = Database().init_app(app)
     if database.is_sqlite:
-        database.create_tables()  # PostgreSQL tables come from deployment/schema.sql
+        database.create_tables()  # PostgreSQL tables come from deployment/migrate.py
+    rate_limit.init_app(app)
     _register_request_hooks(app)
     _register_error_handlers(app)
     _register_core_routes(app)

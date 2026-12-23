@@ -116,13 +116,18 @@ def data(app, database):
 @pytest.fixture
 def login(app):
     """login((user_id, role, clinic_id)) -> test client with that user in the session."""
+    from backend.services.account_service import SessionService
+
     def _login(identity):
         user_id, role, clinic_id = identity
+        with app.app_context():
+            session_id = SessionService(app.extensions["database"], app.config).start(user_id)
         client = app.test_client()
         with client.session_transaction() as session:
             session["actor_id"] = user_id
             session["role"] = role.value
             session["clinic_id"] = clinic_id
+            session["sid"] = session_id
             session["csrf_token"] = CSRF_TOKEN
         return client
     return _login

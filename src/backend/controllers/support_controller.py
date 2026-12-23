@@ -8,6 +8,8 @@ POST /api/v1/support/tickets     JSON {"category", "subject", "message"} -> 201
 Tickets land in the admin AI operations copilot's support queue; replies go through its confirmation gate.
 Roles: patient, doctor and clinic admin. Anonymous users are sent to sign in (401 on the API).
 """
+from ..middleware import rate_limit
+from ..middleware.rate_limit import rate_limited
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
 from ..middleware.auth import require_actor, role_required
@@ -43,6 +45,7 @@ def contact_page():
 
 
 @support_bp.post("/support/contact")
+@rate_limited(rate_limit.SUPPORT_TICKET_USER)
 @role_required(*ROLES)
 def contact_submit():
     form = {name: request.form.get(name, "") for name in ("category", "subject", "message")}
@@ -62,6 +65,7 @@ def api_tickets():
 
 
 @support_api_bp.post("/tickets")
+@rate_limited(rate_limit.SUPPORT_TICKET_USER)
 @role_required(*ROLES)
 def api_create_ticket():
     body = json_body()

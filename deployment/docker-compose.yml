@@ -46,9 +46,47 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-memory}
+      REDIS_URL: ${REDIS_URL:-}
+      NOTIFY_EMAIL_BACKEND: ${NOTIFY_EMAIL_BACKEND:-console}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     command: ["sh", "-c", "python deployment/migrate.py && exec gunicorn --bind 0.0.0.0:8000 --workers 3 --threads 4 --timeout 60 --access-logfile - 'backend.app:create_app()'"]
     ports:
       - "${APP_PORT:-8000}:8000"
+
+  worker:
+    <<: *app
+    restart: unless-stopped
+    environment:
+      FLASK_CONFIG: ${FLASK_CONFIG:-production}
+      SECRET_KEY: ${SECRET_KEY:-}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-portal}:${POSTGRES_PASSWORD:-portal_dev_password}@db:5432/${POSTGRES_DB:-portal}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      NOTIFY_EMAIL_BACKEND: ${NOTIFY_EMAIL_BACKEND:-console}
+      NOTIFY_SMS_BACKEND: ${NOTIFY_SMS_BACKEND:-console}
+      NOTIFY_WHATSAPP_BACKEND: ${NOTIFY_WHATSAPP_BACKEND:-none}
+      NOTIFY_DEFAULT_CHANNELS: ${NOTIFY_DEFAULT_CHANNELS:-EMAIL}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_SMS_FROM: ${TWILIO_SMS_FROM:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+      WHATSAPP_CLOUD_TOKEN: ${WHATSAPP_CLOUD_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+    healthcheck:
+      disable: true
+    command: ["python", "-m", "backend.worker"]
 
   tests:
     <<: *app

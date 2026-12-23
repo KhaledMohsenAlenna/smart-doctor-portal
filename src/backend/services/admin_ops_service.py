@@ -10,13 +10,14 @@ from datetime import datetime, time, timedelta
 from ..daos.appointment_dao import AppointmentDAO
 from ..daos.clinic_dao import ClinicDAO
 from ..daos.doctor_dao import DoctorDAO
-from ..daos.notification_dao import NotificationDAO
 from ..daos.slot_dao import SlotDAO
 from ..daos.specialty_dao import SpecialtyDAO
-from ..models import AppointmentStatus, NotificationType, SlotStatus, utcnow
+from ..models import ConflictCause, AppointmentStatus, NotificationType, SlotStatus, utcnow
 from ..models.base import local_to_utc, to_local
 from ..models.exceptions import ConflictException, NotFoundException, ValidationException
 from .audit_service import AuditService
+from .schedule_conflict_service import ScheduleConflictService
+from .notification_service import NotificationService
 from .doctor_directory_service import DoctorDirectoryService
 from .validation import parse_iso_date
 
@@ -39,7 +40,7 @@ class AdminOpsService:
         self._specialties = SpecialtyDAO(database)
         self._appointments = AppointmentDAO(database)
         self._slots = SlotDAO(database)
-        self._notifications = NotificationDAO(database)
+        self._notifications = NotificationService(database, config)
         self._audit = AuditService(database)
 
     def clinic_id_of(self, actor):
@@ -151,7 +152,8 @@ class AdminOpsService:
                 appointment = self._appointments.find_by_id_for_update(row["appointment_id"])
                 if appointment.status != AppointmentStatus.BOOKED:
                     continue
-                self._notifications.queue(appointment.appointment_id, appointment.patient.user_id,
-                                          NotificationType.SCHEDULE_CHANGED)
+                # notifies the patient (SCHEDULE_CHANGED) and keeps the appointment in the conflict queue
+                ScheduleConflictService(self._database, self._config).open_for(
+                    appointment, ConflictCause.TIME_OFF, actor.user_id)
             self._audit.record(actor.user_id, "ABSENCE_NOTICE_QUEUED", "doctor", preview["doctor_id"])
         return len(preview["rows"])

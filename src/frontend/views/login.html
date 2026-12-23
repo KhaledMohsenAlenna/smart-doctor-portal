@@ -14,19 +14,8 @@
       <input type="password" id="password" name="password" autocomplete="current-password" required>
       <button class="btn btn-primary btn-block" type="submit">Log in</button>
     </form>
+    <p class="muted small center"><a href="{{ url_for('auth.forgot_password') }}">{{ t('Forgot your password?') }}</a></p>
     <p class="muted small center">New patient? <a href="{{ url_for('auth.register') }}">Create an account</a></p>
   </section>
-
-  {% if show_demo_credentials %}
-  <aside class="card narrow demo-card" aria-labelledby="demo-title">
-    <h2 class="card-title" id="demo-title">Demo accounts</h2>
-    <p class="muted small">Seeded by <code>deployment/seed.py</code>. Password for all: <code>{{ demo_password }}</code></p>
-    <ul class="plain-list">
-      {% for label, address in demo_accounts %}
-      <li><span class="badge badge-info">{{ label }}</span> <code>{{ address }}</code></li>
-      {% endfor %}
-    </ul>
-  </aside>
-  {% endif %}
 </div>
 {% endblock %}

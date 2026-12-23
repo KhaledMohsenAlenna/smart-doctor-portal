@@ -17,6 +17,8 @@ class AuditEvent(Base):
     resource_type: Mapped[str] = mapped_column(String(50), nullable=False)
     resource_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     request_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
 
 

@@ -41,7 +41,8 @@ def confirm_then_apply(action, target, preview, apply, submit_url, back_url, suc
         return render_template("confirm_action.html", preview=details, submit_url=submit_url, back_url=back_url,
                                token=gate().issue(actor, action, target, payload), reply_field=reply_field,
                                password_field=password_field)
-    signed = gate().verify(token, actor, action, target)
-    apply(signed)
+    database = current_app.extensions["database"]
+    with database.transaction():  # the nonce is stored with the write, or not at all
+        apply(gate().verify_once(token, actor, action, target, database))
     flash(success, "success")
     return redirect(back_url)

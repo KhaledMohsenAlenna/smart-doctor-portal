@@ -5,8 +5,10 @@ API key wins (Groq, then OpenAI, then Gemini). LLM_FALLBACK_PROVIDER names a sec
 Without any usable key (or when every call fails) the assistant falls back to an extractive answer built from the
 retrieved clinic text, so the feature keeps working offline and in tests.
 """
+import inspect
 import json
 import logging
+import time
 import urllib.request
 
 from ..models.exceptions import LlmUnavailableException
@@ -32,8 +34,19 @@ SYSTEM_PROMPT = (
 
 
 def build_prompt(question, sources):
+    """The question is redacted (phone, e-mail, national id, card numbers) before it leaves the server; the sources
+    are the clinic's own published documents and are sent as written."""
+    from ..services.pii import redact
+
     context = "\n\n".join(f"[{index}] {text}" for index, text in enumerate(sources, start=1))
-    return f"Sources:\n{context}\n\nQuestion: {question}"
+    return f"Sources:\n{context}\n\nQuestion: {redact(question)}"
+
+
+def accepts_timeout(method):
+    try:
+        return "timeout" in inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 class GeminiClient:
@@ -48,7 +61,7 @@ class GeminiClient:
         self.model = model
         self._config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, temperature=0)
 
-    def answer(self, question, sources):
+    def answer(self, question, sources, timeout=None):  # the client timeout is fixed when it is built
         try:
             response = self._client.models.generate_content(model=self.model, contents=build_prompt(question, sources),
                                                            config=self._config)
@@ -70,24 +83,25 @@ class OpenAICompatibleClient:
         self._timeout = timeout_seconds
         self._url = base_url.rstrip("/") + "/chat/completions"
 
-    def _post(self, payload):
+    def _post(self, payload, timeout=None):
         request = urllib.request.Request(
             self._url, data=json.dumps(payload).encode("utf-8"), method="POST",
             headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json",
                      "Accept": "application/json", "User-Agent": "clinic-portal/1.0"})  # default urllib agent is blocked
-        with urllib.request.urlopen(request, timeout=self._timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout or self._timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
-    def answer(self, question, sources):
-        payload = {"model": self.model, "temperature": 0,
+    def answer(self, question, sources, timeout=None):
+        payload = {"model": self.model, "temperature": 0, "max_tokens": 400,
                    "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                                 {"role": "user", "content": build_prompt(question, sources)}]}
         try:
-            body = self._post(payload)
+            body = self._post(payload, timeout)
             content = body["choices"][0]["message"].get("content")
         except Exception as error:  # HTTP error, network, timeout, malformed body: status + reason code only
             provider_health.log_failure(self.provider, "llm", error)
             raise LlmUnavailableException() from error
+        provider_health.record_success(self.provider)
         return (content or "").strip()
 
 
@@ -105,20 +119,35 @@ class FallbackLlmClient:
     """Tries each client in order; raises LlmUnavailableException only when all of them fail.
     last_provider names the client that produced the last answer (for the "AI mode" badge)."""
 
-    def __init__(self, clients):
+    MIN_ATTEMPT_SECONDS = 1.0
+
+    def __init__(self, clients, budget_seconds=None):
         self.clients = list(clients)
         self.provider = self.clients[0].provider
         self.last_provider = None
+        self.budget_seconds = budget_seconds
 
-    def answer(self, question, sources):
+    def answer(self, question, sources, timeout=None):
+        """Tries the providers in order inside one time budget: a slow first provider cannot push the whole answer
+        past budget_seconds; when the budget is spent the caller falls back to the extractive answer."""
         self.last_provider = None
+        budget = timeout or self.budget_seconds
+        deadline = time.monotonic() + budget if budget else None
         for client in self.clients:
             if provider_health.is_suspended(client.provider):
-                logger.info("llm_provider_skipped provider=%s reason=auth_failed_recently", client.provider)
+                logger.info("llm_provider_skipped provider=%s reason=circuit_open", client.provider)
                 continue
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining < self.MIN_ATTEMPT_SECONDS:
+                logger.warning("llm_budget_exhausted provider=%s", client.provider)
+                break
             try:
-                text = client.answer(question, sources)
+                if remaining is not None and accepts_timeout(client.answer):
+                    text = client.answer(question, sources, timeout=min(remaining, getattr(client, "_timeout", remaining)))
+                else:
+                    text = client.answer(question, sources)
                 self.last_provider = client.provider
+                provider_health.record_success(client.provider)
                 return text
             except LlmUnavailableException:
                 logger.warning("llm_provider_unavailable provider=%s", client.provider)
@@ -169,4 +198,4 @@ def build_llm_client(config):
             clients.append(secondary)
     if not clients:
         return None
-    return clients[0] if len(clients) == 1 else FallbackLlmClient(clients)
+    return clients[0] if len(clients) == 1 else FallbackLlmClient(clients, config.get("LLM_TOTAL_BUDGET_SECONDS"))

@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ..models import ChatMessage, ChatSession, ChatStatus, HandoffRequest, HandoffStatus, Sender
 from .base_dao import BaseDAO
@@ -41,8 +41,17 @@ class HandoffRequestDAO(BaseDAO):
 
 
 # ---------- Phase 5 read models ----------
-def recent_assistant_messages_without_citations(database, limit=200):
-    statement = (select(ChatMessage).where(ChatMessage.sender == Sender.ASSISTANT, ChatMessage.citations.is_(None))
+def clinic_filter(clinic_id, default_clinic_id):
+    """Rows of one clinic; rows written before chats carried a clinic belong to the default clinic."""
+    if clinic_id == default_clinic_id:
+        return or_(ChatSession.clinic_id == clinic_id, ChatSession.clinic_id.is_(None))
+    return ChatSession.clinic_id == clinic_id
+
+
+def recent_assistant_messages_without_citations(database, clinic_id, default_clinic_id, limit=200):
+    statement = (select(ChatMessage).join(ChatSession, ChatMessage.session_id == ChatSession.session_id)
+                 .where(ChatMessage.sender == Sender.ASSISTANT, ChatMessage.citations.is_(None),
+                        clinic_filter(clinic_id, default_clinic_id))
                  .order_by(ChatMessage.created_at.desc(), ChatMessage.message_id.desc()).limit(limit))
     return list(database.session.execute(statement).scalars().all())
 
@@ -55,8 +64,9 @@ def previous_patient_message(database, message):
     return database.session.execute(statement).scalar_one_or_none()
 
 
-def open_handoffs(database):
-    statement = (select(HandoffRequest).where(HandoffRequest.status != HandoffStatus.RESOLVED)
+def open_handoffs(database, clinic_id, default_clinic_id):
+    statement = (select(HandoffRequest).join(ChatSession, HandoffRequest.session_id == ChatSession.session_id)
+                 .where(HandoffRequest.status != HandoffStatus.RESOLVED, clinic_filter(clinic_id, default_clinic_id))
                  .order_by(HandoffRequest.handoff_id))
     return list(database.session.execute(statement).scalars().all())
 
